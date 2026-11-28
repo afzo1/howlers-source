@@ -27,8 +27,14 @@
 #include "supervisor.h"
 #include "tareas.h"
 
-#define MAX_TAREAS_SISTEMA 40
-#define REG_COMANDOS       16
+#define MAX_CARGA    24 /* tareas que entran en la tabla de carga */
+#define REG_COMANDOS 16
+
+/* Los contadores de tiempo de ejecucion de FreeRTOS deben estar en us de
+ * esp_timer: la carga se calcula contra esp_timer_get_time(). */
+#if !CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER
+#error "La tabla de carga supone CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y"
+#endif
 
 static medidor_t *const MEDIDORES[] = {
     &g_med_lat_isr, &g_med_activacion, &g_med_periodo,
@@ -37,10 +43,20 @@ static medidor_t *const MEDIDORES[] = {
 #define NUM_MEDIDORES ((int)(sizeof(MEDIDORES) / sizeof(MEDIDORES[0])))
 
 static medidor_t s_copia; /* grande para la pila: se deja estatica */
-static TaskStatus_t s_carga_a[MAX_TAREAS_SISTEMA];
-static TaskStatus_t s_carga_b[MAX_TAREAS_SISTEMA];
-static UBaseType_t s_carga_na;
-static configRUN_TIME_COUNTER_TYPE s_carga_total_a;
+
+/* Muestra de la carga: contador de tiempo de ejecucion de cada tarea en el
+ * ultimo "stats reset". Solo la usa la tarea de la consola. */
+typedef struct {
+    TaskHandle_t h;
+    const char *nombre;
+    uint64_t cuenta;
+} muestra_carga_t;
+static muestra_carga_t s_carga[MAX_CARGA];
+static int s_carga_n;
+static int64_t s_carga_t0;
+
+/* Tareas del sistema que tambien entran en la tabla, por su nombre. */
+static const char *const TAREAS_SISTEMA[] = {"wifi", "tcpip", "esp_timer", "sys_evt", "ipc0", "ipc1", "console_repl"};
 
 /* Ultimos comandos escritos, para el comando "perdidas". Solo los usa la
  * tarea de la consola. */
@@ -123,42 +139,64 @@ static void imprimir_medidor(const medidor_t *m)
     printf("%-12s %9lu %9.2f %9.2f %9.2f %9s %9.2f\n", c->nombre, (unsigned long)c->n, min, prom, max, p999, max - min);
 }
 
+/* Carga de CPU por tarea. No se usa uxTaskGetSystemState: esa funcion recorre
+ * la pila de todas las tareas con el candado del kernel tomado (cerca de 1 ms
+ * con unas 18 tareas), y mientras tanto la ISR del gptimer, en el Core 1, no
+ * puede despertar a T_ctrl: se perdia una activacion (registro de P3b del
+ * 2026-11-28). vTaskGetInfo sin medir la pila toma el candado unos pocos us. */
+static uint64_t contador_de(TaskHandle_t h)
+{
+    TaskStatus_t st;
+    vTaskGetInfo(h, &st, pdFALSE, eReady); /* pdFALSE: sin recorrer la pila */
+    return (uint64_t)st.ulRunTimeCounter;
+}
+
 static void carga_marcar(void)
 {
-    s_carga_na = uxTaskGetSystemState(s_carga_a, MAX_TAREAS_SISTEMA, &s_carga_total_a);
+    int n = 0;
+    for (int i = 0; i < tareas_cantidad() && n < MAX_CARGA; i++) {
+        tarea_info_t *t = tareas_info(i);
+        s_carga[n++] = (muestra_carga_t){.h = t->handle, .nombre = t->nombre};
+    }
+    for (BaseType_t nucleo = 0; nucleo < 2 && n < MAX_CARGA; nucleo++) {
+        s_carga[n++] = (muestra_carga_t){.h = xTaskGetIdleTaskHandleForCore(nucleo), .nombre = nucleo ? "IDLE1" : "IDLE0"};
+    }
+    for (size_t i = 0; i < sizeof(TAREAS_SISTEMA) / sizeof(TAREAS_SISTEMA[0]) && n < MAX_CARGA; i++) {
+        TaskHandle_t h = xTaskGetHandle(TAREAS_SISTEMA[i]); /* NULL si no existe (por ejemplo, sin WiFi) */
+        if (h != NULL) {
+            s_carga[n++] = (muestra_carga_t){.h = h, .nombre = TAREAS_SISTEMA[i]};
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        s_carga[i].cuenta = contador_de(s_carga[i].h);
+    }
+    s_carga_t0 = esp_timer_get_time();
+    s_carga_n = n;
 }
 
 static void carga_imprimir(void)
 {
-    configRUN_TIME_COUNTER_TYPE total_b = 0;
-    UBaseType_t nb = uxTaskGetSystemState(s_carga_b, MAX_TAREAS_SISTEMA, &total_b);
-    if (s_carga_na == 0 || total_b <= s_carga_total_a) {
+    int64_t dt = esp_timer_get_time() - s_carga_t0;
+    if (s_carga_n == 0 || dt <= 0) {
         printf("\nCarga de CPU: sin datos (corra 'stats reset' y espere).\n");
         return;
     }
-    double dt = (double)(total_b - s_carga_total_a);
     double idle0 = 0.0, idle1 = 0.0, suma = 0.0;
     printf("\nCarga de CPU desde el ultimo 'stats reset' (%% del tiempo de un nucleo; se omiten las de 0 %%):\n");
-    for (UBaseType_t i = 0; i < nb; i++) {
-        configRUN_TIME_COUNTER_TYPE antes = 0;
-        for (UBaseType_t j = 0; j < s_carga_na; j++) {
-            if (s_carga_a[j].xHandle == s_carga_b[i].xHandle) {
-                antes = s_carga_a[j].ulRunTimeCounter;
-                break;
-            }
-        }
-        double pct = 100.0 * (double)(s_carga_b[i].ulRunTimeCounter - antes) / dt;
+    for (int i = 0; i < s_carga_n; i++) {
+        uint64_t ahora = contador_de(s_carga[i].h);
+        double pct = 100.0 * (double)(ahora - s_carga[i].cuenta) / (double)dt;
         suma += pct;
-        if (strcmp(s_carga_b[i].pcTaskName, "IDLE0") == 0) {
+        if (s_carga[i].h == xTaskGetIdleTaskHandleForCore(0)) {
             idle0 = pct;
-        } else if (strcmp(s_carga_b[i].pcTaskName, "IDLE1") == 0) {
+        } else if (s_carga[i].h == xTaskGetIdleTaskHandleForCore(1)) {
             idle1 = pct;
         }
         if (pct >= 0.005) {
-            printf("  %-16s %7.2f %%\n", s_carga_b[i].pcTaskName, pct);
+            printf("  %-16s %7.2f %%\n", s_carga[i].nombre, pct);
         }
     }
-    printf("  Carga del Core 0: %.2f %%   Carga del Core 1: %.2f %%   (suma de todas: %.0f %%, debe dar ~200 %%)\n",
+    printf("  Carga del Core 0: %.2f %%   Carga del Core 1: %.2f %%   (suma de las listadas: %.0f %%, debe dar ~200 %%)\n",
            100.0 - idle0, 100.0 - idle1, suma);
 }
 
@@ -232,7 +270,8 @@ static int cmd_stats(int argc, char **argv)
     printf("Activaciones de T_ctrl desde el arranque: %lu, perdidas: %lu\n",
            (unsigned long)g_activaciones, (unsigned long)g_perdidas);
 
-    printf("\nTareas (us; ejec = tiempo de CPU, resp = desde que debia activarse hasta que termina):\n");
+    printf("\nTareas (us; ejec = de que empieza a que termina cada activacion, contando lo que la interrumpe o\n"
+           "espera; resp = desde que debia activarse hasta que termina; el tiempo de CPU esta en la tabla de carga):\n");
     printf("%-13s %3s %4s %7s %9s %9s %9s %9s\n", "tarea", "nuc", "prio", "periodo", "n", "ejec_prom", "ejec_max", "resp_max");
     for (int i = 0; i < tareas_cantidad(); i++) {
         tarea_info_t *t = tareas_info(i);

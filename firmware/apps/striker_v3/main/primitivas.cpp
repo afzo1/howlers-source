@@ -136,8 +136,9 @@ extern "C" void primitivas_imprimir(void)
                   sb_autotune ? (unsigned)xStreamBufferBytesAvailable(sb_autotune) : 0u, (unsigned)kAutotuneBytes);
     std::printf("  %-15s %-9s %-26s %-12s %s\n", "sb_autotune", "stream", "T_ctrl -> T_autotune", ocupacion,
                 "llega con P5b");
-    const unsigned libre = mbuf_telemetry ? (unsigned)xMessageBufferSpacesAvailable(mbuf_telemetry) : 0u;
-    std::snprintf(ocupacion, sizeof(ocupacion), "%u B de %u", (unsigned)kTelemetriaBytes - libre,
+    // Un message buffer es un stream buffer: lo ocupado incluye el largo de cada trama.
+    std::snprintf(ocupacion, sizeof(ocupacion), "%u B de %u",
+                  mbuf_telemetry ? (unsigned)xStreamBufferBytesAvailable(mbuf_telemetry) : 0u,
                   (unsigned)kTelemetriaBytes);
     std::printf("  %-15s %-9s %-26s %-12s %s\n", "mbuf_telemetry", "mensajes", "T_nav -> T_telemetry", ocupacion,
                 "en uso (tramas de 50 Hz)");
