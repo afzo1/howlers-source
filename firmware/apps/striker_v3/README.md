@@ -61,7 +61,7 @@ Medidas de `stats` (en µs):
 - `duracion`: trabajo de `T_ctrl` (contador de ciclos).
 - `cap_periodo` y `cap_ancho`: periodo y ancho del pulso en el pin de medida, medidos por hardware con la captura MCPWM (12,5 ns). Si el pulso es más corto que la latencia de la interrupción de la captura, `stats` lo dice en vez de «sin datos».
 
-La carga de cada núcleo es 100 % menos lo que usó su tarea `IDLE0` o `IDLE1` desde el último `stats reset`.
+La carga de cada núcleo es 100 % menos lo que usó su tarea `IDLE0` o `IDLE1` desde el último `stats reset`. En la tabla de tareas, `ejec` cuenta desde que la activación empieza hasta que termina, con las interrupciones, las tareas más prioritarias y las esperas (por ejemplo, el envío por WiFi en `T_telemetry`); el tiempo de CPU de cada tarea está en la tabla de carga.
 
 ## Modos y fallas
 
@@ -113,16 +113,17 @@ python herramientas/latido_pc.py --ip 192.168.43.17 --prueba-corte 10  # 10 cort
 | Activaciones | `stats` a los 60 s de un `stats reset` | ~60 000 en `periodo`, 0 perdidas |
 | Periodo | `stats` | `periodo` entre ~995 y ~1005 µs |
 | Latencia de la ISR | `stats` | `lat_isr` casi constante; en la placa, 3,6 µs (de 3,6 a 3,9) |
-| Activación | `stats` | `activacion` casi constante; en la placa, 12,2 µs, con una variación (jitter) de 1,2 a 4,3 µs |
+| Activación | `stats` | `activacion` casi constante; en la placa, 12,2 µs, con una variación (jitter) de 1,2 a 4,3 µs sin WiFi. Con el WiFi conectado y la telemetría, hasta 10,6 µs en el peor caso, con el 99,9 % a menos de 4 µs del mínimo (criterio: 10 µs al 99,9 % y 25 µs en el peor caso) |
 | Captura | `pin_medida 14`, `carga_ctrl 20`, `stats reset`, 60 s, `stats` | `cap_periodo` de 1000 µs ± unos pocos µs, igual a `periodo`. Necesita pulsos de algunos µs: con `carga_ctrl 0` el pulso dura ≈ 0,1 µs y `stats` avisa «pulso demasiado corto» |
 | Duración vacía | `stats` con `carga_ctrl 0` | `duracion` menor a 5 µs (en la placa, 0,06–0,12 µs) |
 | Cadena de medida | `carga_ctrl 20`, `stats reset`, 60 s, `stats` | `duracion` y `cap_ancho` ≈ 20 µs; carga del Core 1 ≈ 2 % |
 | Multímetro | `carga_ctrl 20` y el multímetro en voltaje DC entre GPIO 14 y GND | Promedio = 20 µs ÷ 1000 µs × V del pin 3V3: ~66 mV con 3,30 V |
 | Reloj externo | `idf.py -p PUERTO monitor --timestamp-format "%H:%M:%S.%f"`, `conteo on` y después `Ctrl+T` y luego la tecla `I` sola (en la terminal de VS Code, `Ctrl+I` lo captura el editor); 5 min | (activaciones finales − iniciales) ÷ segundos de la PC ≈ 1000 por segundo (±0,01 %). Con `--timestamps` desde el principio, la consola no dejó escribir el comando |
 | WiFi | Arranque con la red puesta en menuconfig | `WiFi: conectado. IP de la placa: ...` en unos segundos |
-| Latido | `latido_pc.py --ip ...` y `red` en la consola | `enlace con la PC establecido`; intervalo entre latidos de unos 100 ms; telemetría a 50 tramas por segundo |
+| Latido | `latido_pc.py --ip ...` y `red` en la consola | `enlace con la PC establecido`; intervalo entre latidos de unos 100 ms (en la placa, de 31 a 191 ms, con promedio de 100,0); telemetría a 50 tramas por segundo, sin fallidas |
 | Guardas | `modo teleop` sin `simular sensores on` | `rechazado (sensores no listos)`; sin el script, `rechazado (sin latido de la PC)` |
-| Corte del latido | `simular sensores on` y `latido_pc.py --ip ... --prueba-corte 10` | En la placa, cada corte escribe `enlace perdido: ... hace 300.x ms; teleop -> idle`: criterio 300 ms ± 20 ms. Desde la PC se ve unos ms más tarde (viaje por WiFi y ciclo de `T_nav`) |
+| Corte del latido | `simular sensores on` y `latido_pc.py --ip ... --prueba-corte 10` | En la placa, cada corte escribe `enlace perdido: ... hace 300.x ms; teleop -> idle`: criterio 300 ms ± 20 ms (en la placa, de 300,1 a 300,9 ms en 10 cortes). Desde la PC se ve unos ms más tarde, por el viaje por WiFi y el ciclo de `T_nav` (de 306,8 a 386,4 ms) |
 | Desborde | En teleop, `prueba_perdidas 3` | `teleop -> falla`; `rearmar` → Idle. En idle, la misma prueba solo queda anotada en `perdidas` |
+| Consola sin pérdidas | `stats reset` diez veces y luego `perdidas` | Ninguna activación perdida junto a los `stats reset`. Antes, `stats`, `stats reset` y el arranque de la consola usaban `uxTaskGetSystemState`, que bloquea el kernel cerca de 1 ms, y a veces costaban una activación |
 
-Resultados medidos en la placa: [`2026-11-28_p2_p3a.md`](../../../docs/striker_v3/pruebas/2026-11-28_p2_p3a.md).
+Resultados medidos en la placa: [`2026-11-28_p2_p3a.md`](../../../docs/striker_v3/pruebas/2026-11-28_p2_p3a.md) (P2 y P3a) y [`2026-11-28_p3b.md`](../../../docs/striker_v3/pruebas/2026-11-28_p3b.md) (P3b).
