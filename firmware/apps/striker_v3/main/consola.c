@@ -548,8 +548,8 @@ static int cmd_perdidas(int argc, char **argv)
 
     uint32_t np = (n1 < REG_PERDIDAS) ? n1 : REG_PERDIDAS;
     uint32_t nc = (s_comandos_n < REG_COMANDOS) ? s_comandos_n : REG_COMANDOS;
-    printf("Activaciones perdidas desde el arranque: %lu, en %lu eventos. T_ctrl arranco hace %.3f s.\n",
-           (unsigned long)g_perdidas, (unsigned long)n1, tareas_ms_ctrl() / 1000.0);
+    printf("Activaciones perdidas desde el arranque: %lu, en %lu evento%s. T_ctrl arranco hace %.3f s.\n",
+           (unsigned long)g_perdidas, (unsigned long)n1, n1 == 1 ? "" : "s", tareas_ms_ctrl() / 1000.0);
     printf("Ultimos eventos y comandos, en s desde que arranco T_ctrl:\n");
     uint32_t ip = n1 - np;
     uint32_t ic = s_comandos_n - nc;

@@ -208,7 +208,8 @@ def explicar_rechazo(err):
 
 
 def prueba_corte(enlace, repeticiones):
-    imprimir(f"Prueba de corte: {repeticiones} veces. En cada una: teleop, 1,5 s, cortar el latido y medir.")
+    veces = "vez" if repeticiones == 1 else "veces"
+    imprimir(f"Prueba de corte: {repeticiones} {veces}. En cada una: teleop, 1,5 s, cortar el latido y medir.")
     imprimir("La medida de la PC suma el viaje por WiFi de ida y vuelta y el ciclo de T_nav (hasta 10 ms);")
     imprimir("el criterio del plan (300 +-20 ms) se revisa con la linea 'enlace perdido' de la consola.")
     enlace.mostrar = False
@@ -246,7 +247,8 @@ def prueba_corte(enlace, repeticiones):
     if medidas:
         prom = sum(medidas) / len(medidas)
         imprimir(
-            f"Resumen PC ({len(medidas)} cortes): min {min(medidas):.1f} ms, prom {prom:.1f} ms, "
+            f"Resumen PC ({len(medidas)} corte{'' if len(medidas) == 1 else 's'}): min {min(medidas):.1f} ms, "
+            f"prom {prom:.1f} ms, "
             f"max {max(medidas):.1f} ms."
         )
         imprimir(
