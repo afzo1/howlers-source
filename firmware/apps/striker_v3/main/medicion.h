@@ -61,6 +61,16 @@ extern volatile uint32_t g_pin_mascara;
 /* Carga sintetica de T_ctrl, en ciclos de CPU (para validar las medidas). */
 extern volatile uint32_t g_carga_ciclos;
 
+/* Flancos que vio la captura desde que se activo el pin o desde el ultimo
+ * "stats reset" (los escribe la ISR de la captura). Sirven para explicar una
+ * captura sin datos: con un pulso mas corto que la latencia de la ISR (unos
+ * pocos us) se pierde la subida o la bajada de cada pulso. */
+extern volatile uint32_t g_cap_subidas;
+extern volatile uint32_t g_cap_bajadas;
+extern volatile uint32_t g_cap_bajadas_sin_subida;
+extern volatile uint32_t g_cap_subidas_seguidas;
+void med_cap_reiniciar_flancos(void);
+
 /* Pin de medida con captura MCPWM: solo acepta pines libres en Striker 1 y 2.
  * pin < 0 lo apaga. Devuelve false si el pin no esta permitido o falla. */
 bool med_pin_configurar(int pin);

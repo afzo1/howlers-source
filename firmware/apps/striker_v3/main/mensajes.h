@@ -1,0 +1,141 @@
+/*
+ * Striker v3 - datos que viajan entre tareas por las primitivas de FreeRTOS
+ * (Entrega 1, tabla de la seccion 3.4 de 03_freertos_tiempo_real.md).
+ *
+ * Todas las estructuras son de tamano fijo y se copian byte a byte: sin
+ * punteros ni memoria dinamica. Las que todavia no usa nadie quedan con el
+ * tamano del diseno, para que la memoria ya este reservada desde P3b.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/* ---------------------------------------------------------------------- */
+/* Comandos para T_supervisor (cola q_cmd)                                */
+/* ---------------------------------------------------------------------- */
+
+typedef enum {
+    ORIGEN_RED = 0, /* datagrama UDP de la PC (T_net) */
+    ORIGEN_CONSOLA, /* comando escrito en la consola */
+} origen_t;
+
+typedef enum {
+    CMD_LATIDO = 0,     /* latido de la PC: {"t":"hb","seq":N} */
+    CMD_MODO,           /* pedir un modo; arg = modo_t pedido */
+    CMD_PARAR,          /* volver a Idle */
+    CMD_REARMAR,        /* salir de Falla, si la causa ya no esta */
+    CMD_SIMULAR,        /* solo consola, solo P3b; arg = sim_t */
+    CMD_REINICIAR_ENLACE, /* solo consola: borra las medidas del enlace */
+} tipo_cmd_t;
+
+/* Simulaciones de P3b (no hay sensores todavia). Se quitan en P4b/P4c. */
+typedef enum {
+    SIM_SENSORES_OFF = 0,
+    SIM_SENSORES_ON,
+    SIM_SENSORES_FALLA, /* ademas de apagarlos, provoca una falla de sensores */
+    SIM_ESTIMADOR_OFF,
+    SIM_ESTIMADOR_ON,
+} sim_t;
+
+typedef struct {
+    uint8_t tipo;    /* tipo_cmd_t */
+    uint8_t origen;  /* origen_t */
+    uint8_t arg;     /* depende del tipo */
+    uint8_t con_seq; /* 1 si el datagrama traia "seq": hay que responder con un ack */
+    uint32_t seq;
+    int64_t t_us;    /* llegada (esp_timer_get_time) */
+    uint32_t ip;     /* remitente (orden de red), solo ORIGEN_RED */
+    uint16_t puerto; /* remitente (orden del host) */
+    uint16_t reservado;
+} comando_t; /* 24 B; el diseno permite hasta 64 B */
+
+/* ---------------------------------------------------------------------- */
+/* Fallas                                                                  */
+/* ---------------------------------------------------------------------- */
+
+typedef enum {
+    FALLA_NINGUNA = 0,
+    FALLA_ARRANQUE, /* InitFailed: hay que reiniciar la placa */
+    FALLA_SENSORES, /* SensorFault */
+    FALLA_DESBORDE, /* ControlOverrun: T_ctrl perdio 3 activaciones seguidas */
+    FALLA_ULP,      /* UlpLost (llega con P4b) */
+    FALLA_BATERIA,  /* BatteryCritical (no aplica en la E2, D18) */
+} falla_t;
+
+/* ---------------------------------------------------------------------- */
+/* Buzones y buffers                                                       */
+/* ---------------------------------------------------------------------- */
+
+/* mb_ctrl_cmd: T_supervisor -> T_nav. Modo, falla y (desde P5/P6) la
+ * velocidad de teleoperacion. 32 B. */
+typedef struct {
+    uint8_t modo;  /* modo_t */
+    uint8_t falla; /* falla_t */
+    uint16_t reservado;
+    uint32_t seq;  /* sube en cada cambio */
+    int64_t t_us;
+    float vx_m_s;
+    float vy_m_s;
+    float w_rad_s;
+    uint32_t reservado2;
+} orden_ctrl_t;
+
+/* mbuf_telemetry: T_nav -> T_telemetry. En P3b la pose va en cero: el
+ * estimador llega con P6b. */
+typedef struct {
+    int64_t t_us;
+    uint8_t modo;  /* modo_t */
+    uint8_t falla; /* falla_t */
+    uint16_t reservado;
+    float pose[6]; /* x, y, theta, x_ref, y_ref, theta_ref (m y rad) */
+} trama_tel_t;
+
+/* mb_wheel_sp: T_nav -> T_ctrl. 3 x rad/s, secuencia y marca de tiempo, 24 B. */
+typedef struct {
+    float w_rad_s[3];
+    uint32_t seq;
+    int64_t t_us;
+} consigna_ruedas_t;
+
+/* mb_wheel_state: T_ctrl -> T_nav. Velocidades de los ultimos 10 ms y estado del lazo. */
+typedef struct {
+    float w_rad_s[3];
+    uint32_t estado;
+    int64_t t_us;
+} estado_ruedas_t;
+
+/* mb_nav_status: T_nav -> T_supervisor. Pose, error de seguimiento, fin de ruta y salud. */
+typedef struct {
+    float pose[3];
+    float error_m;
+    uint8_t fin_ruta;
+    uint8_t estimador_sano;
+    uint16_t reservado;
+    int64_t t_us;
+} estado_nav_t;
+
+/* mb_imu_cal: T_imu -> T_supervisor. Estado y desfases de calibracion del BNO055 (S2). */
+typedef struct {
+    uint8_t estado[4]; /* sistema, giroscopio, acelerometro, magnetometro (0..3) */
+    int16_t desfases[11];
+    uint16_t reservado;
+    int64_t t_us;
+} cal_imu_t;
+
+/* q_storage: T_supervisor -> T_storage. Pedido de guardar un parametro en NVS. */
+typedef struct {
+    uint8_t clave; /* striker::ParamKey */
+    uint8_t reservado[3];
+    uint32_t version;
+} pedido_nvs_t;
+
+/* Este encabezado tambien lo incluyen archivos C++ (primitivas.cpp). */
+#ifdef __cplusplus
+#define MENSAJES_ASSERT(c, m) static_assert(c, m)
+#else
+#define MENSAJES_ASSERT(c, m) _Static_assert(c, m)
+#endif
+MENSAJES_ASSERT(sizeof(comando_t) <= 64, "comando_t: hasta 64 B (tabla 3.4)");
+MENSAJES_ASSERT(sizeof(orden_ctrl_t) == 32, "orden_ctrl_t: 32 B (tabla 3.4)");
+MENSAJES_ASSERT(sizeof(consigna_ruedas_t) == 24, "consigna_ruedas_t: 24 B (tabla 3.4)");

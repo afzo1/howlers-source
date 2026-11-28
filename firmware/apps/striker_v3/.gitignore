@@ -1,0 +1,5 @@
+# sdkconfig guarda el nombre y la clave del WiFi (menuconfig): nunca se sube.
+# La configuracion que si se versiona esta en sdkconfig.defaults.
+sdkconfig
+sdkconfig.old
+build/

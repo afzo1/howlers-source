@@ -37,11 +37,17 @@ volatile uint32_t g_perdidas;
 volatile uint32_t g_pin_mascara;
 volatile uint32_t g_carga_ciclos;
 
+volatile uint32_t g_cap_subidas;
+volatile uint32_t g_cap_bajadas;
+volatile uint32_t g_cap_bajadas_sin_subida;
+volatile uint32_t g_cap_subidas_seguidas;
+
 static mcpwm_cap_timer_handle_t s_cap_timer;
 static mcpwm_cap_channel_handle_t s_cap_canal;
 static int s_pin = -1;
 static uint32_t s_cap_subida;
 static bool s_cap_hay_subida;
+static bool s_cap_ultimo_subida; /* el ultimo flanco visto fue de subida */
 
 void IRAM_ATTR med_registrar(medidor_t *m, uint32_t ticks)
 {
@@ -104,22 +110,44 @@ void med_reiniciar_todo(void)
     s_generacion++;
 }
 
-/* ISR de la captura (Core 0): flanco de subida = inicio de T_ctrl. */
+/* ISR de la captura (Core 0): flanco de subida = inicio de T_ctrl.
+ * Si el pulso es mas corto que la latencia de esta interrupcion, la subida y
+ * la bajada llegan juntas y solo se ve una: se cuentan esos casos para que la
+ * consola lo explique en vez de decir "sin datos". */
 static bool IRAM_ATTR al_capturar(mcpwm_cap_channel_handle_t canal, const mcpwm_capture_event_data_t *ev, void *ctx)
 {
     (void)canal;
     (void)ctx;
     uint32_t valor = ev->cap_value;
     if (ev->cap_edge == MCPWM_CAP_EDGE_POS) {
+        g_cap_subidas++;
         if (s_cap_hay_subida) {
             med_registrar(&g_med_cap_periodo, valor - s_cap_subida);
+            if (s_cap_ultimo_subida) {
+                g_cap_subidas_seguidas++; /* falto la bajada entre dos subidas */
+            }
         }
         s_cap_subida = valor;
         s_cap_hay_subida = true;
-    } else if (s_cap_hay_subida) {
-        med_registrar(&g_med_cap_ancho, valor - s_cap_subida);
+        s_cap_ultimo_subida = true;
+    } else {
+        g_cap_bajadas++;
+        if (s_cap_hay_subida && s_cap_ultimo_subida) {
+            med_registrar(&g_med_cap_ancho, valor - s_cap_subida);
+        } else {
+            g_cap_bajadas_sin_subida++; /* falto la subida de este pulso */
+        }
+        s_cap_ultimo_subida = false;
     }
     return false;
+}
+
+void med_cap_reiniciar_flancos(void)
+{
+    g_cap_subidas = 0;
+    g_cap_bajadas = 0;
+    g_cap_bajadas_sin_subida = 0;
+    g_cap_subidas_seguidas = 0;
 }
 
 static void captura_apagar(void)
@@ -144,6 +172,8 @@ static void captura_apagar(void)
         s_pin = -1;
     }
     s_cap_hay_subida = false;
+    s_cap_ultimo_subida = false;
+    med_cap_reiniciar_flancos();
 }
 
 bool med_pin_configurar(int pin)

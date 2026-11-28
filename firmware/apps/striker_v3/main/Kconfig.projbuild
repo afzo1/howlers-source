@@ -1,0 +1,37 @@
+menu "Striker v3: red WiFi"
+
+    config STRIKER_WIFI_SSID
+        string "Nombre de la red WiFi (SSID)"
+        default ""
+        help
+            Red de 2,4 GHz para las pruebas: un router o el hotspot de un celular.
+            Vacio = sin WiFi. Se guarda en el archivo sdkconfig de esta app, que
+            git ignora: no lo suba al repositorio ni lo copie en los informes.
+
+    config STRIKER_WIFI_CLAVE
+        string "Clave de la red WiFi"
+        default ""
+        help
+            De 8 a 64 caracteres (WPA2), o vacia si la red es abierta. Tampoco se
+            sube al repositorio, y el firmware nunca la imprime.
+
+    config STRIKER_PC_IP
+        string "IP de la PC (vacio = cualquier PC)"
+        default ""
+        help
+            Si se llena (por ejemplo 192.168.43.10), la placa solo acepta
+            datagramas de esa IP y le envia la telemetria aunque todavia no haya
+            recibido nada. Vacio: acepta los de cualquier equipo de la red y envia
+            la telemetria al ultimo que le mando un datagrama valido.
+
+    config STRIKER_PUERTO_COMANDOS
+        int "Puerto UDP de ordenes y latidos (en la placa)"
+        default 12345
+        range 1024 65535
+
+    config STRIKER_PUERTO_TELEMETRIA
+        int "Puerto UDP de telemetria (en la PC)"
+        default 12346
+        range 1024 65535
+
+endmenu
