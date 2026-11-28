@@ -71,7 +71,32 @@ extern volatile uint32_t g_cap_bajadas_sin_subida;
 extern volatile uint32_t g_cap_subidas_seguidas;
 void med_cap_reiniciar_flancos(void);
 
-/* Pin de medida con captura MCPWM: solo acepta pines libres en Striker 1 y 2.
- * pin < 0 lo apaga. Devuelve false si el pin no esta permitido o falla. */
+/* Pin de medida con captura MCPWM: solo acepta pines libres en Striker 1
+ * (GPIO 9 a 14). pin < 0 lo apaga. Devuelve false si el pin no esta
+ * permitido, si se uso con medir_pulso (puede tener un puente a un pin de
+ * motor) o si falla. */
 bool med_pin_configurar(int pin);
 int med_pin_actual(void);
+
+/* Comando medir_pulso (P4a): captura MCPWM en un pin que solo es entrada,
+ * para medir una senal externa traida con un cable puente (por ejemplo, la de
+ * un ESC). Usa la captura del grupo 0, aparte del pin de medida. Los valores
+ * van en ticks de la captura (80 por us). */
+typedef struct {
+    uint32_t subidas;
+    uint32_t bajadas;
+    uint32_t anchos;      /* pulsos completos (subida y bajada) */
+    uint32_t ancho_min;
+    uint32_t ancho_max;
+    uint64_t ancho_suma;
+    uint32_t periodos;    /* entre dos subidas seguidas */
+    uint32_t periodo_min;
+    uint32_t periodo_max;
+    uint64_t periodo_suma;
+} med_pulso_t;
+
+#define MED_TICKS_POR_US 80u
+
+/* Mide durante ms milisegundos (bloquea a quien llama). Acepta GPIO 9 a 14
+ * salvo el pin de medida activo. Devuelve false si el pin no sirve o falla. */
+bool med_pulso_medir(int pin, uint32_t ms, med_pulso_t *r);

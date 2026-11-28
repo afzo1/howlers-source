@@ -22,6 +22,7 @@ QueueHandle_t mb_ctrl_cmd;
 QueueHandle_t mb_gains;
 QueueHandle_t mb_nav_status;
 QueueHandle_t mb_imu_cal;
+QueueHandle_t mb_motor_test;
 QueueHandle_t q_route;
 QueueHandle_t q_cmd;
 QueueHandle_t q_storage;
@@ -50,6 +51,7 @@ Cola<orden_ctrl_t, 1> s_mb_ctrl_cmd;
 Cola<striker::WheelGains, 1> s_mb_gains;
 Cola<estado_nav_t, 1> s_mb_nav_status;
 Cola<cal_imu_t, 1> s_mb_imu_cal;
+Cola<orden_motor_t, 1> s_mb_motor_test;  // P4a: prueba de motores (no estaba en la tabla 3.4)
 Cola<striker::RouteSpec, 1> s_q_route;
 Cola<comando_t, 8> s_q_cmd;
 Cola<pedido_nvs_t, 4> s_q_storage;
@@ -96,6 +98,7 @@ extern "C" void primitivas_crear(void)
     mb_gains = s_mb_gains.crear();
     mb_nav_status = s_mb_nav_status.crear();
     mb_imu_cal = s_mb_imu_cal.crear();
+    mb_motor_test = s_mb_motor_test.crear();
     q_route = s_q_route.crear();
     q_cmd = s_q_cmd.crear();
     q_storage = s_q_storage.crear();
@@ -110,13 +113,14 @@ extern "C" void primitivas_crear(void)
 extern "C" bool primitivas_listas(void)
 {
     return mb_wheel_sp && mb_wheel_state && mb_imu && mb_range && mb_ctrl_cmd && mb_gains && mb_nav_status &&
-           mb_imu_cal && q_route && q_cmd && q_storage && sb_autotune && mbuf_telemetry && eg_mode && eg_system &&
-           mx_params;
+           mb_imu_cal && mb_motor_test && q_route && q_cmd && q_storage && sb_autotune && mbuf_telemetry &&
+           eg_mode && eg_system && mx_params;
 }
 
 extern "C" void primitivas_imprimir(void)
 {
-    std::printf("Primitivas de FreeRTOS (tabla 3.4 del informe). 'en uso' = ya tiene escritor y lector.\n");
+    std::printf("Primitivas de FreeRTOS (tabla 3.4 del informe, mas mb_motor_test de P4a).\n");
+    std::printf("'en uso' = ya tiene escritor y lector.\n");
     std::printf("  %-15s %-9s %-26s %-12s %s\n", "nombre", "tipo", "de -> a", "ocupacion", "uso");
     imprimirBuzon("mb_wheel_sp", mb_wheel_sp, "T_nav -> T_ctrl", "llega con P5a");
     imprimirBuzon("mb_wheel_state", mb_wheel_state, "T_ctrl -> T_nav", "llega con P4b");
@@ -126,6 +130,7 @@ extern "C" void primitivas_imprimir(void)
     imprimirBuzon("mb_gains", mb_gains, "T_supervisor -> T_ctrl", "llega con P5a");
     imprimirBuzon("mb_nav_status", mb_nav_status, "T_nav -> T_supervisor", "llega con P6b");
     imprimirBuzon("mb_imu_cal", mb_imu_cal, "T_imu -> T_supervisor", "llega con P4c (S2)");
+    imprimirBuzon("mb_motor_test", mb_motor_test, "T_supervisor -> T_ctrl", "en uso (prueba de motores, P4a)");
     imprimirCola("q_route", q_route, decltype(s_q_route)::kLargo, "T_supervisor -> T_nav", "llega con P6c");
     imprimirCola("q_cmd", q_cmd, decltype(s_q_cmd)::kLargo, "T_net, consola -> T_sup", "en uso (latidos y ordenes)");
     imprimirCola("q_storage", q_storage, decltype(s_q_storage)::kLargo, "T_supervisor -> T_storage",

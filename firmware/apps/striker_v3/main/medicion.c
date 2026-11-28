@@ -17,11 +17,17 @@
 #include "medicion.h"
 
 #define GRUPO_CAPTURA       1
+#define GRUPO_CAPTURA_PULSO 0 /* medir_pulso: la otra captura, para no chocar con el pin de medida */
 #define HZ_CAPTURA_ESPERADO 80000000u /* 80 ticks por us */
 
-/* Pines que no usan Striker 1 ni Striker 2 y no son de arranque, USB, flash,
- * PSRAM ni UART0. En el robot, confirmar antes que el pin elegido este libre. */
+/* Pines que Striker 1 no usa y que no son de arranque, USB, flash, PSRAM ni
+ * UART0. (En Striker 2, 9, 11, 12 y 13 estan ocupados.) En el robot,
+ * confirmar antes que el pin elegido este libre. */
 static const int PINES_PERMITIDOS[] = {9, 10, 11, 12, 13, 14};
+
+/* Pines usados con medir_pulso desde el arranque: pueden tener un cable
+ * puente a un pin de motor, asi que pin_medida no los convierte en salida. */
+static uint32_t s_pines_con_puente;
 
 static volatile uint32_t s_generacion = 1;
 
@@ -176,19 +182,23 @@ static void captura_apagar(void)
     med_cap_reiniciar_flancos();
 }
 
+static bool pin_permitido(int pin)
+{
+    for (size_t i = 0; i < sizeof(PINES_PERMITIDOS) / sizeof(PINES_PERMITIDOS[0]); i++) {
+        if (PINES_PERMITIDOS[i] == pin) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool med_pin_configurar(int pin)
 {
     if (pin < 0) {
         captura_apagar();
         return true;
     }
-    bool permitido = false;
-    for (size_t i = 0; i < sizeof(PINES_PERMITIDOS) / sizeof(PINES_PERMITIDOS[0]); i++) {
-        if (PINES_PERMITIDOS[i] == pin) {
-            permitido = true;
-        }
-    }
-    if (!permitido) {
+    if (!pin_permitido(pin) || (s_pines_con_puente & (1u << pin)) != 0) {
         return false;
     }
 
@@ -233,4 +243,116 @@ bool med_pin_configurar(int pin)
 int med_pin_actual(void)
 {
     return s_pin;
+}
+
+/* ---------------------------------------------------------------------- */
+/* medir_pulso: senal externa en un pin que solo es entrada                */
+/* ---------------------------------------------------------------------- */
+
+static med_pulso_t s_pulso;        /* lo escribe la ISR de esta captura (Core 0) */
+static uint32_t s_pulso_subida;
+static bool s_pulso_hay_subida;
+static bool s_pulso_ultimo_subida;
+
+static bool IRAM_ATTR al_capturar_pulso(mcpwm_cap_channel_handle_t canal, const mcpwm_capture_event_data_t *ev,
+                                        void *ctx)
+{
+    (void)canal;
+    (void)ctx;
+    uint32_t valor = ev->cap_value;
+    med_pulso_t *r = &s_pulso;
+    if (ev->cap_edge == MCPWM_CAP_EDGE_POS) {
+        r->subidas++;
+        if (s_pulso_hay_subida) {
+            uint32_t p = valor - s_pulso_subida;
+            r->periodos++;
+            r->periodo_suma += p;
+            if (p < r->periodo_min) {
+                r->periodo_min = p;
+            }
+            if (p > r->periodo_max) {
+                r->periodo_max = p;
+            }
+        }
+        s_pulso_subida = valor;
+        s_pulso_hay_subida = true;
+        s_pulso_ultimo_subida = true;
+    } else {
+        r->bajadas++;
+        if (s_pulso_hay_subida && s_pulso_ultimo_subida) {
+            uint32_t a = valor - s_pulso_subida;
+            r->anchos++;
+            r->ancho_suma += a;
+            if (a < r->ancho_min) {
+                r->ancho_min = a;
+            }
+            if (a > r->ancho_max) {
+                r->ancho_max = a;
+            }
+        }
+        s_pulso_ultimo_subida = false;
+    }
+    return false;
+}
+
+bool med_pulso_medir(int pin, uint32_t ms, med_pulso_t *r)
+{
+    if (!pin_permitido(pin) || pin == s_pin) {
+        return false;
+    }
+    /* Desde aqui el pin puede tener un puente a un pin de motor: pin_medida
+     * ya no lo acepta hasta reiniciar la placa. */
+    s_pines_con_puente |= 1u << pin;
+
+    memset(&s_pulso, 0, sizeof(s_pulso));
+    s_pulso.ancho_min = UINT32_MAX;
+    s_pulso.periodo_min = UINT32_MAX;
+    s_pulso_hay_subida = false;
+    s_pulso_ultimo_subida = false;
+
+    mcpwm_cap_timer_handle_t timer = NULL;
+    mcpwm_cap_channel_handle_t canal = NULL;
+    mcpwm_capture_timer_config_t cfg_timer = {
+        .group_id = GRUPO_CAPTURA_PULSO,
+        .clk_src = MCPWM_CAPTURE_CLK_SRC_DEFAULT,
+    };
+    /* Solo entrada (nunca salida). */
+    mcpwm_capture_channel_config_t cfg_canal = {
+        .gpio_num = pin,
+        .prescale = 1,
+        .flags.pos_edge = true,
+        .flags.neg_edge = true,
+    };
+    mcpwm_capture_event_callbacks_t callbacks = {.on_cap = al_capturar_pulso};
+    uint32_t resolucion = 0;
+    bool ok = mcpwm_new_capture_timer(&cfg_timer, &timer) == ESP_OK &&
+              mcpwm_capture_timer_get_resolution(timer, &resolucion) == ESP_OK &&
+              resolucion == HZ_CAPTURA_ESPERADO && mcpwm_new_capture_channel(timer, &cfg_canal, &canal) == ESP_OK &&
+              /* Pull-down: sin puente, el pin queda en bajo y no aparecen pulsos
+               * falsos; con el puente, la salida del otro pin manda. (Se pone
+               * aparte porque los flags de pull de la captura cambian entre
+               * versiones de ESP-IDF.) */
+              gpio_pullup_dis(pin) == ESP_OK && gpio_pulldown_en(pin) == ESP_OK &&
+              mcpwm_capture_channel_register_event_callbacks(canal, &callbacks, NULL) == ESP_OK &&
+              mcpwm_capture_channel_enable(canal) == ESP_OK && mcpwm_capture_timer_enable(timer) == ESP_OK &&
+              mcpwm_capture_timer_start(timer) == ESP_OK;
+    if (ok) {
+        vTaskDelay(pdMS_TO_TICKS(ms));
+    }
+    if (timer) {
+        mcpwm_capture_timer_stop(timer);
+    }
+    if (canal) {
+        mcpwm_capture_channel_disable(canal); /* desde aqui la ISR ya no escribe */
+        mcpwm_del_capture_channel(canal);
+    }
+    if (timer) {
+        mcpwm_capture_timer_disable(timer);
+        mcpwm_del_capture_timer(timer);
+    }
+    gpio_reset_pin(pin); /* entrada otra vez, como al arrancar */
+    if (ok) {
+        *r = s_pulso;
+    }
+    return ok;
 }

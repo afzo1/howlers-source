@@ -20,6 +20,7 @@ inline constexpr std::int8_t kNoPin = -1;
 struct EscPins {
     std::int8_t throttle_gpio{kNoPin};   ///< Pulso de acelerador.
     std::int8_t direction_gpio{kNoPin};  ///< Pulso de sentido.
+    std::uint8_t mcpwm_group{0};         ///< Grupo del MCPWM (0 o 1), el del firmware original. (E2)
 };
 
 /// Modelo de pulsos del ESC, en microsegundos. Los valores de cada robot salen
@@ -30,6 +31,11 @@ struct EscPulseModel {
     std::uint16_t dir_forward_us{};
     std::uint16_t dir_reverse_us{};
     std::uint16_t pwm_hz{50};
+    /// Resolución del ancho del acelerador (E2). Con 20 µs (milésimas de un
+    /// periodo de 20 ms) se reproducen exactamente los pulsos de los firmwares
+    /// viejos, del banco de autotuning y de striker_hw_test; con 1 µs se usa
+    /// toda la resolución del MCPWM (hallazgo N4).
+    std::uint16_t step_us{1};
 };
 
 struct I2cPins {

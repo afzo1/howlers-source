@@ -3,8 +3,10 @@
  *
  * Medicion (P3a): estado, stats, stats reset, hist, pin_medida, carga_ctrl,
  * conteo, perdidas. Modos y red (P3b): modo, rearmar, simular, red, params,
- * colas, prueba_perdidas. Ninguno mueve motores: no hay pines de motor
- * configurados. La consola corre en el Core 0.
+ * colas, prueba_perdidas. Motores (P4a): esc, motor, parar, medir_pulso.
+ * Solo "motor" mueve un motor, y solo en modo calibracion, con el robot
+ * elegido en menuconfig y con limite de potencia y de tiempo (lo revisa
+ * T_supervisor). La consola corre en el Core 0.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +24,7 @@
 #include "medicion.h"
 #include "mensajes.h"
 #include "modos.h"
+#include "motores.h"
 #include "primitivas.h"
 #include "red.h"
 #include "supervisor.h"
@@ -80,6 +83,31 @@ static void anotar_comando(int argc, char **argv)
 static const char *si_no(bool v)
 {
     return v ? "si" : "no";
+}
+
+/* Entero en base 10, sin nada extra (atoi acepta "10abc"). */
+static bool leer_entero(const char *texto, int *valor)
+{
+    char *fin = NULL;
+    long v = strtol(texto, &fin, 10);
+    if (fin == texto || *fin != '\0' || v < -100000 || v > 100000) {
+        return false;
+    }
+    *valor = (int)v;
+    return true;
+}
+
+/* Una linea con el robot y el estado de los ESC (para estado y esc). */
+static void imprimir_robot_corto(void)
+{
+    if (!motores_hay_robot()) {
+        printf("  robot: ninguno (idf.py menuconfig -> 'Striker v3: robot y motores'); ningun pin de motor configurado\n");
+    } else if (!motores_listos()) {
+        printf("  robot: %s; los ESC NO se configuraron (%s)\n", motores_robot_nombre(), motores_error());
+    } else {
+        printf("  robot: %s; ESC %s\n", motores_robot_nombre(),
+               motores_armados() ? "ARMADOS (en parada salvo una orden de 'motor')" : "desarmados, en parada");
+    }
 }
 
 static void imprimir_sin_datos_captura(const medidor_t *m)
@@ -227,7 +255,8 @@ static int cmd_estado(int argc, char **argv)
     sup_estado_t e;
     supervisor_estado(&e);
     int pin = med_pin_actual();
-    printf("Striker v3 (P3b): ningun pin de motor configurado\n");
+    printf("Striker v3 (P4a: ESC)\n");
+    imprimir_robot_corto();
     if (e.falla != FALLA_NINGUNA) {
         printf("  modo: %s (causa: %s)\n", modos_nombre(e.modo), supervisor_nombre_falla(e.falla));
     } else {
@@ -367,7 +396,8 @@ static int cmd_pin_medida(int argc, char **argv)
     }
     int pin = atoi(argv[1]);
     if (!med_pin_configurar(pin)) {
-        printf("No se pudo usar GPIO %d. Pines permitidos: 9 a 14 (libres en Striker 1 y Striker 2).\n", pin);
+        printf("No se pudo usar GPIO %d. Pines permitidos: 9 a 14 (libres en Striker 1), salvo los que\n", pin);
+        printf("ya se usaron con medir_pulso desde el arranque (pueden tener un puente a un pin de motor).\n");
         return 1;
     }
     printf("Pin de medida en GPIO %d: T_ctrl lo sube al empezar y lo baja al terminar.\n", pin);
@@ -432,6 +462,7 @@ static int cmd_modo(int argc, char **argv)
                e.falla ? " (causa: " : "", e.falla ? supervisor_nombre_falla(e.falla) : "", e.falla ? ")" : "");
         printf("Para pasar de idle a otro modo hace falta el latido de la PC y, salvo calibracion, sensores listos\n");
         printf("(en P3b se simulan con 'simular sensores on'). Ruta pide ademas el estimador ('simular estimador on').\n");
+        printf("Las pruebas de motor ('motor') solo se aceptan en calibracion.\n");
         return 0;
     }
     if (!modos_desde_nombre(argv[1], &pedido)) {
@@ -563,7 +594,9 @@ static int cmd_params(int argc, char **argv)
            CONFIG_STRIKER_PUERTO_TELEMETRIA);
     printf("  simulacion (solo P3b): sensores %s, estimador %s\n", p.sim_sensores ? "on" : "off",
            p.sim_estimador ? "on" : "off");
-    printf("  robot, limites y ganancias: llegan con P4a y P5a\n");
+    printf("  robot: %s (menuconfig); ordenes de prueba de motor: hasta %d %% y %d ms\n", motores_robot_nombre(),
+           motores_limite_pct(), motores_limite_ms());
+    printf("  ganancias del PID: llegan con P5a\n");
     return 0;
 }
 
@@ -637,6 +670,159 @@ static int cmd_prueba_perdidas(int argc, char **argv)
     return 0;
 }
 
+/* ---------------------------------------------------------------------- */
+/* Motores (P4a)                                                           */
+/* ---------------------------------------------------------------------- */
+
+static int cmd_esc(int argc, char **argv)
+{
+    anotar_comando(argc, argv);
+    motores_estado_t e;
+    motores_estado(&e);
+    if (!e.hay_robot) {
+        printf("Robot: ninguno. No se configuro ningun pin de motor y 'motor' no funciona.\n");
+        printf("Para usar los ESC: idf.py menuconfig -> 'Striker v3: robot y motores' -> Striker 1; compilar y cargar.\n");
+        return 0;
+    }
+    if (!e.listos) {
+        printf("Robot: %s. Los ESC NO se configuraron: %s. Ver los mensajes del arranque.\n", e.robot, motores_error());
+        return 0;
+    }
+    uint16_t a = 0, adelante = 0, atras = 0;
+    motores_anchos(0.0f, &a, &adelante);
+    motores_anchos(-1.0f, &a, &atras);
+    printf("Robot: %s. ESC por MCPWM a %u Hz (periodo de %u us); 1 tick = 1 us; acelerador en pasos de %u us.\n",
+           e.robot, e.periodo_us ? (unsigned)(1000000u / e.periodo_us) : 0u, (unsigned)e.periodo_us,
+           (unsigned)e.paso_us);
+    sup_estado_t sup;
+    supervisor_estado(&sup);
+    printf("Motores: %s (modo %s). Limites de las pruebas: %d %% y %d ms. Parada: %u us.\n",
+           e.armados ? "ARMADOS" : "desarmados", modos_nombre(sup.modo), e.limite_pct, e.limite_ms,
+           (unsigned)e.parada_us);
+    printf("  motor  nombre          acel/sent  grupo  acelerador   sentido\n");
+    for (int i = 0; i < 3; i++) {
+        uint16_t s_us = e.motor[i].sentido_us;
+        printf("  %d      %-15s %2d / %-2d    %u      %4u us      %4u us (%s)\n", i + 1, e.motor[i].nombre,
+               e.motor[i].pin_acelerador, e.motor[i].pin_sentido, (unsigned)e.motor[i].grupo,
+               (unsigned)e.motor[i].acelerador_us, (unsigned)s_us,
+               s_us == adelante ? "adelante" : (s_us == atras ? "atras" : "?"));
+    }
+    if (e.seq_activa) {
+        for (int i = 0; i < 3; i++) {
+            if (e.pct_activa[i] != 0.0f) {
+                printf("Orden de prueba activa: motor %d al %.0f %% %s; faltan %lu ms.\n", i + 1,
+                       (double)(e.pct_activa[i] < 0 ? -e.pct_activa[i] : e.pct_activa[i]),
+                       e.pct_activa[i] < 0 ? "atras" : "adelante", (unsigned long)e.restante_ms);
+            }
+        }
+    } else {
+        printf("Orden de prueba: ninguna.\n");
+    }
+    printf("Ordenes aplicadas: %lu. Terminadas: por tiempo %lu, al salir del modo %lu, reemplazadas %lu,\n"
+           "descartadas %lu, cortadas por T_ctrl %lu.\n",
+           (unsigned long)e.aplicadas, (unsigned long)e.terminadas[PM_FIN_TIEMPO],
+           (unsigned long)e.terminadas[PM_FIN_DESARMADO], (unsigned long)e.terminadas[PM_FIN_REEMPLAZADA],
+           (unsigned long)e.terminadas[PM_FIN_DESCARTADA], (unsigned long)e.terminadas[PM_FIN_CORTADA]);
+    return 0;
+}
+
+static int cmd_motor(int argc, char **argv)
+{
+    anotar_comando(argc, argv);
+    int lim_pct = motores_limite_pct();
+    int lim_ms = motores_limite_ms();
+    int n = 0, pct = 0, ms = 1500;
+    bool rev = false;
+    bool ok = argc >= 3 && leer_entero(argv[1], &n) && n >= 1 && n <= 3 && leer_entero(argv[2], &pct) && pct >= 0;
+    for (int i = 3; ok && i < argc; i++) {
+        if (strcmp(argv[i], "rev") == 0) {
+            rev = true;
+        } else if (!leer_entero(argv[i], &ms)) {
+            ok = false;
+        }
+    }
+    if (!ok) {
+        printf("Uso: motor <1|2|3> <porcentaje> [milisegundos] [rev]   (por defecto 1500 ms, adelante)\n");
+        printf("Ejemplos: motor 2 10 3000    motor 2 15 2000 rev    motor 2 0 (parada sin salir del modo)\n");
+        printf("Solo en modo calibracion. Hasta %d %% y %d ms. Para detener todo: parar\n", lim_pct, lim_ms);
+        return 1;
+    }
+    if (pct > lim_pct) {
+        printf("Potencia limitada a %d %%.\n", lim_pct);
+        pct = lim_pct;
+    }
+    if (ms < 100) {
+        ms = 100;
+    }
+    if (ms > lim_ms) {
+        printf("Duracion limitada a %d ms.\n", lim_ms);
+        ms = lim_ms;
+    }
+    comando_t c = {
+        .tipo = (uint8_t)CMD_MOTOR,
+        .origen = ORIGEN_CONSOLA,
+        .arg = (uint8_t)n,
+        .t_us = esp_timer_get_time(),
+        .valor = (int16_t)(rev ? -pct : pct),
+        .duracion_ms = (uint32_t)ms,
+    };
+    if (!supervisor_enviar(&c)) {
+        printf("La cola de T_supervisor esta llena; intente de nuevo.\n");
+        return 1;
+    }
+    return 0; /* T_supervisor escribe si la acepto o por que no */
+}
+
+static int cmd_parar(int argc, char **argv)
+{
+    anotar_comando(argc, argv);
+    return enviar_al_supervisor(CMD_PARAR, 0) ? 0 : 1;
+}
+
+static int cmd_medir_pulso(int argc, char **argv)
+{
+    anotar_comando(argc, argv);
+    int pin = -1, ms = 1000;
+    if (argc < 2 || !leer_entero(argv[1], &pin) || (argc >= 3 && !leer_entero(argv[2], &ms))) {
+        printf("Uso: medir_pulso <9..14> [ms]   (por defecto 1000 ms; de 100 a 5000)\n");
+        printf("Mide con la captura MCPWM la senal que llega por un cable puente a ese pin, que solo es entrada.\n");
+        printf("Conecte el puente con la placa apagada. Con el puente puesto, no use pin_medida en ese pin.\n");
+        return 1;
+    }
+    if (ms < 100) {
+        ms = 100;
+    }
+    if (ms > 5000) {
+        ms = 5000;
+    }
+    printf("Midiendo GPIO %d durante %d ms...\n", pin, ms);
+    med_pulso_t r;
+    if (!med_pulso_medir(pin, (uint32_t)ms, &r)) {
+        printf("No se pudo medir en GPIO %d: use un pin de 9 a 14 que no sea el pin de medida activo.\n", pin);
+        return 1;
+    }
+    if (r.subidas == 0 && r.bajadas == 0) {
+        printf("No se vio ningun pulso en GPIO %d. Revise el puente y que haya un robot elegido en menuconfig.\n", pin);
+        return 0;
+    }
+    printf("GPIO %d durante %d ms: %lu pulsos completos (%lu subidas, %lu bajadas).\n", pin, ms,
+           (unsigned long)r.anchos, (unsigned long)r.subidas, (unsigned long)r.bajadas);
+    const double tpu = MED_TICKS_POR_US;
+    if (r.anchos) {
+        printf("  ancho:   min %.2f us, prom %.2f us, max %.2f us\n", r.ancho_min / tpu,
+               (double)r.ancho_suma / r.anchos / tpu, r.ancho_max / tpu);
+    }
+    if (r.periodos) {
+        double prom = (double)r.periodo_suma / r.periodos / tpu;
+        printf("  periodo: min %.2f us, prom %.2f us, max %.2f us (%.3f Hz)\n", r.periodo_min / tpu, prom,
+               r.periodo_max / tpu, 1e6 / prom);
+    }
+    if (r.anchos && (r.ancho_max - r.ancho_min) > 2 * MED_TICKS_POR_US) {
+        printf("  El ancho cambio durante la medida: empezo o termino una orden de motor.\n");
+    }
+    return 0;
+}
+
 void consola_iniciar(void)
 {
     esp_console_repl_t *repl = NULL;
@@ -663,6 +849,10 @@ void consola_iniciar(void)
         {.command = "params", .help = "Parametros: plazos, red (sin mostrar la clave) y simulaciones", .func = cmd_params},
         {.command = "colas", .help = "Primitivas de FreeRTOS entre tareas y su ocupacion", .func = cmd_colas},
         {.command = "prueba_perdidas", .help = "Solo P3b: T_ctrl pierde n activaciones una vez: prueba_perdidas <1..5>", .func = cmd_prueba_perdidas},
+        {.command = "esc", .help = "Robot, pines y pulsos de cada ESC, y la orden de prueba activa", .func = cmd_esc},
+        {.command = "motor", .help = "Prueba de un motor, solo en calibracion: motor <1|2|3> <porcentaje> [ms] [rev]", .func = cmd_motor},
+        {.command = "parar", .help = "De cualquier modo armado a idle: motores desarmados y en parada", .func = cmd_parar},
+        {.command = "medir_pulso", .help = "Captura en un pin de entrada traido con un puente: medir_pulso <9..14> [ms]", .func = cmd_medir_pulso},
     };
     for (size_t i = 0; i < sizeof(comandos) / sizeof(comandos[0]); i++) {
         ESP_ERROR_CHECK(esp_console_cmd_register(&comandos[i]));

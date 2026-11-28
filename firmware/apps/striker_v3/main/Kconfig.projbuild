@@ -35,3 +35,44 @@ menu "Striker v3: red WiFi"
         range 1024 65535
 
 endmenu
+
+menu "Striker v3: robot y motores"
+
+    choice STRIKER_ROBOT
+        prompt "Robot"
+        default STRIKER_ROBOT_NINGUNO
+        help
+            Robot en el que va a correr el firmware. Con "ninguno" no se
+            configura ningun pin de motor (la opcion segura para la segunda
+            placa o si no sabe que robot es). Con un robot, al arrancar los
+            ESC reciben solo pulsos de parada; un motor solo se mueve con el
+            comando "motor", en modo calibracion y con los limites de abajo.
+
+        config STRIKER_ROBOT_NINGUNO
+            bool "Ninguno: no configura ningun pin de motor"
+
+        config STRIKER_ROBOT_S1
+            bool "Striker 1 (motores en GPIO 20/21, 47/48 y 38/39)"
+
+    endchoice
+
+    config STRIKER_MOTOR_MAX_PCT
+        int "Potencia maxima de una orden de prueba (%)"
+        default 30
+        range 5 30
+        help
+            Limite de potencia del comando "motor" y de toda orden a los ESC
+            (RobotConfig::limits.max_duty_pct). 30 % es el limite de las
+            pruebas del robot (striker_hw_test). Al 30 % los motores no llegan
+            a la velocidad que pide el autotuning: subir el limite es una
+            decision del equipo, que se toma con el robot medido.
+
+    config STRIKER_MOTOR_MAX_MS
+        int "Duracion maxima de una orden de prueba (ms)"
+        default 5000
+        range 100 5000
+        help
+            Cada orden del comando "motor" termina sola a lo sumo en este
+            tiempo y los ESC vuelven a parada.
+
+endmenu

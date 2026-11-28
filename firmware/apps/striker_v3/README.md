@@ -1,8 +1,8 @@
-# striker_v3: firmware unificado (esqueleto con modos, enlace WiFi y medición de tiempos)
+# striker_v3: firmware unificado (esqueleto con modos, enlace WiFi, medición de tiempos y ESC)
 
-Estado actual (P3a y P3b): todas las tareas de la Entrega 1 creadas de forma estática y fijadas a su núcleo ([`03_freertos_tiempo_real.md`](../../../docs/striker_v3/03_freertos_tiempo_real.md)), el lazo de 1 kHz despertado por el `gptimer`, un módulo que mide los tiempos con el propio ESP32-S3, las primitivas de FreeRTOS de la tabla 3.4, la máquina de modos de [`modes.hpp`](../../components/striker_core/include/striker/modes.hpp) en `T_supervisor` y el enlace WiFi con la PC: latido cada 100 ms y paso a Idle si falta durante 300 ms. Encoders, PID, IMU y estimador todavía no existen: esas tareas solo se miden.
+Estado actual (P3a, P3b y P4a): todas las tareas de la Entrega 1 creadas de forma estática y fijadas a su núcleo ([`03_freertos_tiempo_real.md`](../../../docs/striker_v3/03_freertos_tiempo_real.md)), el lazo de 1 kHz despertado por el `gptimer`, un módulo que mide los tiempos con el propio ESP32-S3, las primitivas de FreeRTOS de la tabla 3.4, la máquina de modos de [`modes.hpp`](../../components/striker_core/include/striker/modes.hpp) en `T_supervisor`, el enlace WiFi con la PC (latido cada 100 ms y paso a Idle si falta durante 300 ms) y el driver de los ESC ([`bldc_pwm`](../../components/actuators/bldc_pwm/README.md) sobre el canal MCPWM de `striker_hal`). Encoders, PID, IMU y estimador todavía no existen: esas tareas solo se miden.
 
-**Seguridad: no configura ningún pin de motor.** Los modos Teleop, Ruta, Autotune y Calibración existen solo como estados: no mueven nada hasta que llegue el driver de los ESC (P4a). El único pin que puede mover es el de medida, y solo si se activa con `pin_medida`, que acepta únicamente GPIO 9 a 14 (libres en Striker 1 y Striker 2). Los comandos `simular` y `prueba_perdidas` sirven solo para probar la lógica en la segunda placa y se quitan cuando lleguen los sensores reales.
+**Seguridad.** Por defecto (robot «ninguno» en `menuconfig`) no se configura ningún pin de motor. Con Striker 1 elegido, los ESC arrancan con pulsos de parada y un motor solo se mueve con el comando `motor`, en modo Calibración (que pide el latido de la PC), hasta 30 % y 5 s; vuelve solo a parada al cumplirse el tiempo, con `parar`, al salir del modo o si se corta el latido (detalle en «Robot y motores»). Teleop, Ruta y Autotune todavía no mueven nada. El pin de medida solo se mueve si se activa con `pin_medida`, que acepta únicamente GPIO 9 a 14 (libres en Striker 1). Los comandos `simular` y `prueba_perdidas` sirven solo para probar la lógica en la segunda placa y se quitan cuando lleguen los sensores reales.
 
 ## Cómo correrlo
 
@@ -11,7 +11,7 @@ En la **segunda placa** (no hace falta el robot), por el puerto **COM**:
 ```bash
 cd firmware/apps/striker_v3
 idf.py set-target esp32s3          # una sola vez: crea sdkconfig desde sdkconfig.defaults
-idf.py menuconfig                  # "Striker v3: red WiFi": nombre de la red y clave
+idf.py menuconfig                  # "Striker v3: red WiFi" y "Striker v3: robot y motores"
 idf.py build
 idf.py -p PUERTO flash monitor     # PUERTO: COM5, /dev/ttyUSB0, etc.
 ```
@@ -33,6 +33,34 @@ En `idf.py menuconfig`, menú **Striker v3: red WiFi**:
 
 Al arrancar, la placa escribe `WiFi: conectado. IP de la placa: ...` con la IP que hay que darle al script de la PC. Usa el WiFi sin ahorro de energía: con el ahorro activo, la latencia sube a 100 ms o más.
 
+### Robot y motores (P4a)
+
+En `idf.py menuconfig`, menú **Striker v3: robot y motores**:
+
+| Opción | Valores | Qué hace |
+|---|---|---|
+| Robot | Ninguno (por defecto) o Striker 1 | Con «ninguno» no se toca ningún pin de motor. Con Striker 1, `T_ctrl` configura los tres ESC antes de arrancar el lazo, solo con pulsos de parada |
+| Potencia máxima | 5 a 30 % (30) | Límite del comando `motor` y de toda orden a los ESC (`RobotConfig::limits.max_duty_pct`) |
+| Duración máxima | 100 a 5000 ms (5000) | Cada orden de `motor` termina sola a lo sumo en este tiempo |
+
+Striker 1 ([`robot.cpp`](main/robot.cpp)), con los valores de su firmware original, probados en el robot con `striker_hw_test`:
+
+| Motor | Acelerador | Sentido | Grupo MCPWM |
+|---|---|---|---|
+| 1, derecho (R) | GPIO 20 | GPIO 21 | 0 |
+| 2, izquierdo (L) | GPIO 47 | GPIO 48 | 0 |
+| 3, trasero (B) | GPIO 38 | GPIO 39 | 1 |
+
+Pulsos a 50 Hz (1 tick = 1 µs, comparadores actualizados al empezar cada periodo): parada 700 µs; P % = 700 + 20 × ⌊0,85 × P⌋ µs (10 % = 860, 20 % = 1040, 30 % = 1200); sentido 860 µs adelante y 2220 µs atrás. Es exactamente lo que generan `striker_hw_test` y el driver viejo, así que valen la curva de los motores medida en el robot y los modelos del autotuning. En la segunda placa, GPIO 20 es la línea D+ del USB nativo: conectarla siempre por el conector **COM**.
+
+Cómo se mueve un motor:
+
+1. Con el latido de la PC corriendo (`herramientas/latido_pc.py`), `modo calibracion`: `T_supervisor` arma los motores (`IMotors::arm()`), sin moverlos.
+2. `motor 2 10 3000` llega a `T_supervisor` por la cola `q_cmd`. Solo la acepta desde la consola, en Calibración y dentro de los límites, y la pasa a `T_ctrl` por el buzón `mb_motor_test` (agregado en P4a a la tabla 3.4).
+3. `T_ctrl` la aplica desde su siguiente activación y la termina a los 3000 ms de su propio reloj; los ESC vuelven a parada y `T_supervisor` escribe el motivo.
+
+Formas de detenerlo antes: `parar` (o `modo idle`), `motor 2 0`, cortar el latido (Idle a los 300 ms) o una falla. Al salir de Calibración, `T_supervisor` escribe la parada en el acto desde el Core 0 y `T_ctrl` también, en su siguiente activación; una orden terminada nunca se retoma ([`prueba_motor.c`](main/prueba_motor.c)). Si `T_ctrl` pierde 3 activaciones seguidas con los motores armados, o el `gptimer` deja de avisar, pone la parada antes de avisar a `T_supervisor` (Falla). Y si `T_ctrl` no termina una orden a los 50 ms de su plazo, `T_supervisor` la detiene y pasa a Falla (respaldo).
+
 ## Comandos
 
 | Comando | Qué hace |
@@ -52,6 +80,10 @@ Al arrancar, la placa escribe `WiFi: conectado. IP de la placa: ...` con la IP q
 | `params` | Plazos, red (sin mostrar el nombre ni la clave) y simulaciones, leídos con el mutex de ParamStore |
 | `colas` | Las primitivas de FreeRTOS entre tareas, quién las usa y cuánto tienen |
 | `prueba_perdidas <1..5>` | Solo P3b: `T_ctrl` se detiene una vez lo justo para perder esa cantidad de activaciones |
+| `esc` | Robot, pines, grupo y último ancho escrito en cada ESC, límites, orden de prueba activa y cuántas terminaron por cada motivo |
+| `motor <1\|2\|3> <porcentaje> [ms] [rev]` | Prueba de un motor (solo en Calibración): potencia de 0 al límite, duración por defecto 1500 ms, `rev` hacia atrás. `motor 2 0` lo para sin salir del modo |
+| `parar` | De cualquier modo armado a Idle: motores desarmados y en parada |
+| `medir_pulso <9..14> [ms]` | Captura MCPWM en un pin que solo es entrada, para medir una señal traída con un cable puente (por ejemplo, desde GPIO 47): ancho y periodo con resolución de 12,5 ns. Ese pin queda vedado para `pin_medida` hasta reiniciar |
 
 Medidas de `stats` (en µs):
 
@@ -68,7 +100,7 @@ La carga de cada núcleo es 100 % menos lo que usó su tarea `IDLE0` o `IDLE1` d
 `T_supervisor` es el único dueño del modo. Arranca en Boot, revisa las primitivas y la PSRAM, y pasa a Idle. Cada orden (de la consola o de la PC) se evalúa con `striker::next()` y sus guardas:
 
 - De Idle a Teleop o Autotune: latido de la PC vigente y sensores listos. Ruta pide además el estimador. Calibración no pide sensores. La batería se toma como buena: en la Entrega 2 no hay medición (D18).
-- Desde cualquier modo armado: `parar`, `modo idle` o 300 ms sin latido → Idle.
+- Desde cualquier modo armado: `parar`, `modo idle` o 300 ms sin latido → Idle. Al entrar en un modo armado se arman los motores y al salir se desarman, con parada inmediata.
 - `T_ctrl` pierde 3 activaciones seguidas con un modo armado → Falla (`desborde_ctrl`). `simular sensores falla` → Falla (`sensores`). De Falla solo se sale con `rearmar`, cuando la causa ya no está.
 
 Cada transición se publica en el grupo de eventos `eg_mode` (un bit por modo y el bit `ARMADO`, que se apaga antes de salir de un modo armado) y en el buzón `mb_ctrl_cmd`, y la consola escribe una línea con la hora y el motivo:
@@ -103,7 +135,7 @@ python herramientas/latido_pc.py --ip 192.168.43.17 --prueba-corte 10  # 10 cort
 
 ## Pruebas en la PC
 
-[`test/probar_en_pc.sh`](test/probar_en_pc.sh) compila con `gcc` y `g++` (con AddressSanitizer) y corre dos pruebas sin placa: el lector del protocolo, con casos fijos y 300 000 datagramas al azar, y el puente C de la máquina de modos, comparado con `striker::next()` en los 7 modos × 17 eventos × 32 combinaciones de guardas.
+[`test/probar_en_pc.sh`](test/probar_en_pc.sh) compila con `gcc` y `g++` (con AddressSanitizer) y corre cuatro pruebas sin placa: el lector del protocolo, con casos fijos y 300 000 datagramas al azar; el puente C de la máquina de modos, comparado con `striker::next()` en los 7 modos × 17 eventos × 32 combinaciones de guardas; el modelo de pulsos de los ESC, comparado con `striker_hw_test` y con el driver viejo de 0 a 100 %; y las órdenes de prueba de motor (duración exacta, desarmado, reemplazo, corte y vuelta del reloj).
 
 ## Qué se espera (placa sola)
 
@@ -125,5 +157,23 @@ python herramientas/latido_pc.py --ip 192.168.43.17 --prueba-corte 10  # 10 cort
 | Corte del latido | `simular sensores on` y `latido_pc.py --ip ... --prueba-corte 10` | En la placa, cada corte escribe `enlace perdido: ... hace 300.x ms; teleop -> idle`: criterio 300 ms ± 20 ms (en la placa, de 300,1 a 300,9 ms en 10 cortes). Desde la PC se ve unos ms más tarde, por el viaje por WiFi y el ciclo de `T_nav` (de 306,8 a 386,4 ms) |
 | Desborde | En teleop, `prueba_perdidas 3` | `teleop -> falla`; `rearmar` → Idle. En idle, la misma prueba solo queda anotada en `perdidas` |
 | Consola sin pérdidas | `stats reset` diez veces y luego `perdidas` | Ninguna activación perdida junto a los `stats reset`. Antes, `stats`, `stats reset` y el arranque de la consola usaban `uxTaskGetSystemState`, que bloquea el kernel cerca de 1 ms, y a veces costaban una activación |
+
+### P4a en la segunda placa (sin motores)
+
+Nada conectado a los pines de motor. Multímetro en voltaje DC entre el pin y GND: el promedio de un pulso de 50 Hz es ancho ÷ 20 000 µs × V del pin 3V3.
+
+| Prueba | Cómo | Esperado |
+|---|---|---|
+| Sin robot | Robot «ninguno» (por defecto) y `esc` | `robot: ninguno ... ningun pin de motor configurado` al arrancar; `motor` responde `rechazado (sin robot ...)` |
+| Arranque con Striker 1 | Elegirlo en menuconfig, cargar y `esc` | `robot: Striker 1; ESC en parada (acelerador 700 us, sentido 860 us) y desarmados`; los tres motores en 700 / 860 µs |
+| Parada en el pin | Multímetro en GPIO 47 y en GPIO 48 | ~0,116 V y ~0,142 V con 3,30 V en el pin 3V3 |
+| Orden fuera de Calibración | `motor 2 10` en idle | `rechazado (solo en modo calibracion)` |
+| Potencia | Latido de la PC, `modo calibracion`, `motor 2 10 5000`, `motor 2 20 5000`, `motor 2 30 5000`, multímetro en GPIO 47 | ~0,142, ~0,172 y ~0,198 V (proporción frente a la parada: 1,23, 1,49 y 1,71) |
+| Sentido | `motor 2 10 5000 rev`, multímetro en GPIO 48 | ~0,366 V (proporción ~2,58 frente a adelante) |
+| Captura (opcional) | Placa apagada, cable puente de GPIO 47 a GPIO 13; `medir_pulso 13 2000`, en parada y durante una orden | Periodo de 20 000,0 µs (50 Hz) y anchos de 700,0 / 860,0 / 1040,0 / 1200,0 µs (±0,1 µs) |
+| Fin por tiempo | `motor 2 10 3000` | A los 3,0 s, `motor 2: tiempo cumplido; ESC en parada` |
+| Paradas | Durante una orden: `parar`; cortar el latido (`c` en el script); `prueba_perdidas 3` | Con `parar` y con el latido cortado (a los 300 ms), `detenido al salir de calibracion` e Idle; con las pérdidas, `detenido por T_ctrl (activaciones perdidas)` y Falla |
+| Límites | `motor 2 50 9000` | `Potencia limitada a 30 %` y `Duracion limitada a 5000 ms` |
+| Duración de `T_ctrl` | Con Striker 1 y en Calibración, `stats reset`, 60 s, `stats` | `duracion` de unos pocos µs (el lazo escribe los 6 comparadores en cada activación); jitter igual que en P3b |
 
 Resultados medidos en la placa: [`2026-11-28_p2_p3a.md`](../../../docs/striker_v3/pruebas/2026-11-28_p2_p3a.md) (P2 y P3a) y [`2026-11-28_p3b.md`](../../../docs/striker_v3/pruebas/2026-11-28_p3b.md) (P3b).

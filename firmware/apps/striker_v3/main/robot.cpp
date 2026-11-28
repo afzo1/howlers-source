@@ -1,0 +1,79 @@
+// Striker v3 - tabla de cada robot (BSP). Ver robot.hpp.
+//
+// Striker 1: valores del firmware original (firmware/apps/striker_v1/robot-mov,
+// main/include/control_main.h y main/main.c) y del driver
+// components/actuators/bldc_pwm/v1_striker1, probados en el robot con
+// striker_hw_test el 2026-11-28. Única diferencia: el motor B. robot-mov lo
+// pone en GPIO 45/0 (pines de arranque) y el robot lo tenía en GPIO 35/36,
+// que en la placa N16R8 son de la PSRAM octal; el equipo lo pasó a GPIO 38/39.
+#include "robot.hpp"
+
+#include "sdkconfig.h"
+
+using striker::ImuType;
+using striker::RobotConfig;
+using striker::RobotVariant;
+
+#if CONFIG_STRIKER_ROBOT_S1
+
+static_assert(CONFIG_STRIKER_MOTOR_MAX_PCT >= 5 && CONFIG_STRIKER_MOTOR_MAX_PCT <= 30,
+              "limite de potencia fuera del rango de las pruebas del robot (5 a 30 %)");
+
+extern const RobotConfig kRobotElegido = {
+    .variant = RobotVariant::S1,
+    // Orden de ruedas del banco de autotuning: 0 = R, 1 = L, 2 = B.
+    // control_main.h: PWM_GPIO_R/L y PWM_REV_GPIO_R/L; main.c: R y L en el
+    // grupo 0 del MCPWM y B en el grupo 1.
+    .esc = {{
+        {.throttle_gpio = 20, .direction_gpio = 21, .mcpwm_group = 0},  // derecho (R)
+        {.throttle_gpio = 47, .direction_gpio = 48, .mcpwm_group = 0},  // izquierdo (L)
+        {.throttle_gpio = 38, .direction_gpio = 39, .mcpwm_group = 1},  // trasero (B), cable nuevo
+    }},
+    // bldc_pwm v1 con MIN_PWM_CAL = 35 y MAX_PWM_CAL = 120 milésimas de 20 ms:
+    // acelerador 700 + 20 * floor(0,85 * P) µs; sentido 10 % y 90 % del mismo
+    // mapeo (860 y 2220 µs). PWM_FREQ = 50 Hz.
+    .esc_pulse = {.stop_us = 700,
+                  .full_us = 2400,
+                  .dir_forward_us = 860,
+                  .dir_reverse_us = 2220,
+                  .pwm_hz = 50,
+                  .step_us = 20},
+    // control_main.h: AS5600_OUT_GPIO_RIGHT/LEFT/BACK = GPIO 5, 6 y 7 (ADC1, canales 4, 5 y 6).
+    .encoder_adc1_channel = {{4, 5, 6}},
+    // control_main.h: TM151 por UART, TX 17 y RX 18.
+    .imu = ImuType::Tm151Uart,
+    .imu_uart = {.tx = 17, .rx = 18},
+    // control_main.h: VL53L1X en SDA 41 y SCL 42.
+    .range_i2c = {.sda = 41, .scl = 42},
+    // Sin divisor de tensión: la batería no se mide (se revisa con el multímetro).
+    // Geometría (radio de rueda, radio de la base, ángulos, signos): se mide en
+    // P6b. Los signos quedan en +1: en el robot, cada motor mueve su encoder
+    // con signo + hacia adelante (registro del 2026-11-28).
+    .limits = {.max_duty_pct = static_cast<float>(CONFIG_STRIKER_MOTOR_MAX_PCT)},
+};
+
+static const char* const kNombresMotor[3] = {"derecho (R)", "izquierdo (L)", "trasero (B)"};
+
+const char* robot_nombre()
+{
+    return "Striker 1";
+}
+
+#else
+
+// Ninguno: variant Unknown. EscMotors::init() no toca ningún pin.
+extern const RobotConfig kRobotElegido = {};
+
+static const char* const kNombresMotor[3] = {"motor 1", "motor 2", "motor 3"};
+
+const char* robot_nombre()
+{
+    return "ninguno";
+}
+
+#endif
+
+const char* robot_nombre_motor(int i)
+{
+    return (i >= 0 && i < 3) ? kNombresMotor[i] : "?";
+}

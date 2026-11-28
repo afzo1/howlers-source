@@ -5,12 +5,16 @@
  * T_ctrl, y tambien justo cuando vence el plazo del enlace: asi detecta la
  * perdida del latido con 1 ms de resolucion y no con los 20 ms del ciclo.
  *
- * Toda transicion la decide striker::next() (modos.h). En P3b ningun modo
- * mueve nada: no hay pines de motor configurados. Los modos Teleop, Ruta,
- * Autotune y Calibracion solo existen como estados.
+ * Toda transicion la decide striker::next() (modos.h). Al entrar en un modo
+ * armado arma los motores y al salir los desarma (parada en el acto). Desde
+ * P4a, en Calibracion acepta ordenes de prueba de un motor por la consola
+ * (comando "motor"), con limite de potencia y de duracion; T_ctrl las aplica
+ * y T_supervisor vigila que terminen a tiempo. Teleop, Ruta y Autotune
+ * todavia no mueven nada.
  */
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "esp_attr.h"
@@ -21,12 +25,16 @@
 #include "freertos/task.h"
 
 #include "medicion.h"
+#include "motores.h"
 #include "primitivas.h"
 #include "red.h"
 #include "supervisor.h"
 #include "tareas.h"
 
 #define CONTEO_US 10000000 /* comando "conteo": una linea cada 10 s */
+/* Si T_ctrl no termina una orden de prueba a los 50 ms de su plazo, la
+ * detiene T_supervisor y pasa a Falla (respaldo: no deberia pasar nunca). */
+#define MARGEN_PRUEBA_US 50000
 
 static TaskHandle_t s_tarea;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED; /* protege s_publico */
@@ -46,6 +54,14 @@ static uint32_t s_enlaces_perdidos;
 static uint32_t s_retraso_min_us;
 static uint32_t s_retraso_max_us;
 static uint32_t s_retraso_ultimo_us;
+
+/* Ordenes de prueba de motor (P4a). */
+static uint32_t s_seq_buzon_motor;  /* seq de la ultima orden puesta en mb_motor_test */
+static bool s_prueba_activa;        /* hay una orden con potencia que T_ctrl debe terminar */
+static uint32_t s_prueba_seq;
+static int s_prueba_motor;          /* 1..3 */
+static int64_t s_prueba_fin_us;     /* plazo segun T_supervisor */
+static uint32_t s_fin_visto;        /* ultimo motores_fin() revisado */
 
 static sup_estado_t s_publico; /* copia para la consola (s_mux) */
 static parametros_t s_params;  /* ParamStore en RAM (mx_params) */
@@ -148,18 +164,58 @@ static void guardar_params(void)
     }
 }
 
-/* Cambia el modo y lo publica. Orden de los bits pensado para la seguridad:
- * ARMADO se apaga antes que el bit del modo viejo y se prende al final. */
+/* Pone una orden en mb_motor_test (T_ctrl la ve en su siguiente activacion).
+ * Devuelve su seq. */
+static uint32_t escribir_orden_motor(const float pct[3], uint32_t duracion_ms)
+{
+    orden_motor_t o = {
+        .pct = {pct[0], pct[1], pct[2]},
+        .seq = ++s_seq_buzon_motor,
+        .duracion_ms = duracion_ms,
+    };
+    xQueueOverwrite(mb_motor_test, &o);
+    return o.seq;
+}
+
+/* Deja de seguir la orden de prueba y escribe por que termino: el motivo que
+ * publico T_ctrl si ya la termino, o el texto dado (NULL = nada). */
+static void cerrar_prueba(int64_t ahora, const char *texto)
+{
+    uint32_t fin = motores_fin();
+    s_prueba_activa = false;
+    if ((fin >> 8) == (s_prueba_seq & 0xFFFFFFu)) {
+        s_fin_visto = fin;
+        uint8_t motivo = (uint8_t)(fin & 0xFFu);
+        if (motivo != PM_FIN_REEMPLAZADA) {
+            sup_log(ahora, "motor %d: %s; ESC en parada", s_prueba_motor, motores_texto_fin(motivo));
+        }
+    } else if (texto != NULL) {
+        sup_log(ahora, "motor %d: %s; ESC en parada", s_prueba_motor, texto);
+    }
+}
+
+/* Cambia el modo y lo publica. Orden pensado para la seguridad: al salir de
+ * un modo armado, ARMADO se apaga y los ESC pasan a parada antes de cambiar
+ * el bit del modo; al entrar, ARMADO se prende al final. En cada cambio se
+ * cancela cualquier orden de prueba que quede en el buzon. */
 static void cambiar_modo(modo_t nuevo, int64_t ahora)
 {
+    static const float CERO[3] = {0.0f, 0.0f, 0.0f};
     if (!modos_armado(nuevo)) {
         xEventGroupClearBits(eg_mode, EG_ARMADO);
-        /* P4a: aqui se ordena la parada de los ESC al salir de un modo armado. */
+        motores_desarmar(); /* parada en el acto, desde este nucleo */
+        if (s_prueba_activa) {
+            char texto[48];
+            snprintf(texto, sizeof(texto), "detenido al salir de %s", modos_nombre(s_modo));
+            cerrar_prueba(ahora, texto);
+        }
     }
+    escribir_orden_motor(CERO, 0);
     xEventGroupClearBits(eg_mode, EG_MODOS_TODOS & ~EG_MODO(nuevo));
     xEventGroupSetBits(eg_mode, EG_MODO(nuevo));
     if (modos_armado(nuevo)) {
         xEventGroupSetBits(eg_mode, EG_ARMADO);
+        motores_armar();
     }
     if (nuevo != s_modo) {
         s_transiciones++;
@@ -252,6 +308,79 @@ static void simular(const comando_t *c, int64_t ahora)
     guardar_params();
 }
 
+/* Orden de prueba de un motor (solo consola, solo en Calibracion). La
+ * consola ya limito potencia y duracion; aqui se vuelve a revisar todo. */
+static void probar_motor(const comando_t *c, int64_t ahora)
+{
+    int n = c->arg;
+    int pct = c->valor;
+    uint32_t ms = c->duracion_ms;
+    const char *motivo = NULL;
+    if (c->origen != ORIGEN_CONSOLA) {
+        motivo = "solo desde la consola";
+    } else if (!motores_hay_robot()) {
+        motivo = "sin robot: elija Striker 1 en menuconfig";
+    } else if (!motores_listos()) {
+        motivo = "los ESC no se configuraron (ver el arranque)";
+    } else if (s_modo != MODO_CALIBRACION) {
+        motivo = "solo en modo calibracion";
+    } else if (n < 1 || n > 3) {
+        motivo = "motor fuera de rango (1 a 3)";
+    } else if (abs(pct) > motores_limite_pct()) {
+        motivo = "potencia por encima del limite";
+    } else if (ms < 100 || ms > (uint32_t)motores_limite_ms()) {
+        motivo = "duracion fuera del limite";
+    }
+    if (motivo != NULL) {
+        sup_log(ahora, "consola pide motor %d: rechazado (%s); sigue en %s", n, motivo, modos_nombre(s_modo));
+        return;
+    }
+    float v[3] = {0.0f, 0.0f, 0.0f};
+    v[n - 1] = (float)pct;
+    uint32_t seq = escribir_orden_motor(v, ms);
+    if (pct == 0) {
+        s_prueba_activa = false;
+        sup_log(ahora, "consola: motor %d (%s) al 0 %%: ESC en parada; sigue en %s", n, motores_nombre(n - 1),
+                modos_nombre(s_modo));
+        return;
+    }
+    uint16_t acelerador = 0, sentido = 0;
+    motores_anchos((float)pct, &acelerador, &sentido);
+    s_prueba_activa = true;
+    s_prueba_seq = seq;
+    s_prueba_motor = n;
+    s_prueba_fin_us = ahora + (int64_t)ms * 1000;
+    sup_log(ahora, "consola: motor %d (%s) al %d %% %s durante %lu ms (acelerador %u us, sentido %u us)", n,
+            motores_nombre(n - 1), abs(pct), pct < 0 ? "atras" : "adelante", (unsigned long)ms,
+            (unsigned)acelerador, (unsigned)sentido);
+}
+
+/* Fin de las ordenes de prueba: escribe por que termino la ultima (lo dice
+ * T_ctrl) y, si T_ctrl no la termina a tiempo con los motores armados, la
+ * detiene desde aqui y pasa a Falla. (Al salir del modo armado la cierra
+ * cambiar_modo.) */
+static void revisar_prueba(int64_t ahora)
+{
+    if (!s_prueba_activa) {
+        return;
+    }
+    uint32_t fin = motores_fin();
+    if (fin != s_fin_visto && (fin >> 8) == (s_prueba_seq & 0xFFFFFFu)) {
+        cerrar_prueba(ahora, NULL);
+        return;
+    }
+    if (ahora > s_prueba_fin_us + MARGEN_PRUEBA_US) {
+        s_prueba_activa = false;
+        if (modos_armado(s_modo)) {
+            motores_desarmar();
+            modo_t antes = s_modo;
+            modo_t despues = aplicar(EV_DESBORDE_CTRL, FALLA_DESBORDE, ahora);
+            sup_log(ahora, "motor %d: T_ctrl no termino la orden a tiempo; parada desde T_supervisor: %s -> %s",
+                    s_prueba_motor, modos_nombre(antes), modos_nombre(despues));
+        }
+    }
+}
+
 static void procesar(const comando_t *c, int64_t ahora)
 {
     switch ((tipo_cmd_t)c->tipo) {
@@ -291,6 +420,9 @@ static void procesar(const comando_t *c, int64_t ahora)
         s_retraso_min_us = 0;
         s_retraso_max_us = 0;
         s_retraso_ultimo_us = 0;
+        break;
+    case CMD_MOTOR:
+        probar_motor(c, ahora);
         break;
     }
 }
@@ -352,6 +484,15 @@ static TickType_t calcular_espera(TickType_t proximo)
             espera = t_enlace;
         }
     }
+    if (s_prueba_activa) {
+        /* Despertar 2 ms despues del plazo de la orden de prueba, para avisar
+         * enseguida que termino. */
+        int64_t falta_us = s_prueba_fin_us + 2000 - esp_timer_get_time();
+        TickType_t t_prueba = (falta_us <= 0) ? 0 : (TickType_t)((falta_us + 999) / 1000);
+        if (t_prueba < espera) {
+            espera = t_prueba;
+        }
+    }
     return espera;
 }
 
@@ -360,10 +501,22 @@ void tarea_supervisor(void *arg)
     tarea_info_t *t = (tarea_info_t *)arg;
     xEventGroupWaitBits(eg_system, EG_INICIO_LISTO, pdFALSE, pdTRUE, portMAX_DELAY);
 
-    /* Boot: revisar lo basico y pasar a Idle. Ningun pin de motor se configura. */
+    /* Boot: revisar lo basico y pasar a Idle. T_ctrl ya configuro los ESC del
+     * robot de menuconfig (solo pulsos de parada) o, sin robot, ninguno. */
     int64_t ahora = esp_timer_get_time();
     cambiar_modo(MODO_BOOT, ahora);
-    bool init_ok = primitivas_listas() && esp_psram_is_initialized();
+    bool motores_ok = motores_inicio_ok();
+    if (!motores_hay_robot()) {
+        sup_log(ahora, "robot: ninguno (menuconfig); ningun pin de motor configurado");
+    } else if (motores_ok) {
+        uint16_t parada = 0, adelante = 0;
+        motores_anchos(0.0f, &parada, &adelante);
+        sup_log(ahora, "robot: %s; ESC en parada (acelerador %u us, sentido %u us) y desarmados",
+                motores_robot_nombre(), (unsigned)parada, (unsigned)adelante);
+    } else {
+        sup_log(ahora, "robot: %s; ERROR al configurar los ESC: %s", motores_robot_nombre(), motores_error());
+    }
+    bool init_ok = primitivas_listas() && esp_psram_is_initialized() && motores_ok;
     modo_t m = aplicar(init_ok ? EV_INIT_OK : EV_INIT_FALLO, FALLA_ARRANQUE, ahora);
     sup_log(ahora, "arranque %s: boot -> %s", init_ok ? "correcto" : "con errores", modos_nombre(m));
     guardar_params();
@@ -387,6 +540,7 @@ void tarea_supervisor(void *arg)
                     modos_nombre(antes), modos_nombre(despues));
         }
         revisar_enlace(esp_timer_get_time());
+        revisar_prueba(esp_timer_get_time());
 
         if ((int32_t)(xTaskGetTickCount() - proximo) >= 0) {
             trabajo_periodico();

@@ -8,8 +8,9 @@
  *           T_telemetry 12 (tramas de T_nav, cada 20 ms), T_autotune 10
  *           (eventos), T_storage 3 (eventos).
  * T_supervisor, T_net y T_telemetry ya hacen su trabajo (supervisor.c y
- * red.c); T_nav arma las tramas de telemetria. Las demas solo se miden.
- * Ninguna toca los pines de los motores.
+ * red.c); T_nav arma las tramas de telemetria; T_ctrl configura los ESC del
+ * robot elegido en menuconfig y en cada activacion les escribe la orden de
+ * prueba vigente o la parada (motores.h, P4a). Las demas solo se miden.
  */
 #include <stdio.h>
 
@@ -25,6 +26,7 @@
 #include "soc/soc.h"
 
 #include "mensajes.h"
+#include "motores.h"
 #include "primitivas.h"
 #include "red.h"
 #include "supervisor.h"
@@ -112,7 +114,8 @@ static bool IRAM_ATTR al_alarma(gptimer_handle_t timer, const gptimer_alarm_even
     return despertar == pdTRUE;
 }
 
-static bool IRAM_ATTR motores_armados(void)
+/* Bit ARMADO de eg_mode (lo maneja T_supervisor). */
+static bool IRAM_ATTR motores_armados_ctrl(void)
 {
     return (xEventGroupGetBits(eg_mode) & EG_ARMADO) != 0;
 }
@@ -141,8 +144,9 @@ static void IRAM_ATTR __attribute__((noinline)) lazo_ctrl(void)
         /* Devuelve cuantos avisos llegaron: mas de 1 = activaciones perdidas. */
         uint32_t avisos = ulTaskNotifyTake(pdTRUE, ESPERA_CTRL_TICKS);
         if (avisos == 0) {
-            /* El gptimer no aviso en 2-3 ms. P4a: aqui se ponen las ruedas en parada. */
-            bool armado = motores_armados();
+            /* El gptimer no aviso en 2-3 ms: ruedas en parada antes que nada. */
+            motores_parar();
+            bool armado = motores_armados_ctrl();
             anotar_perdida(0, armado);
             if (armado) {
                 supervisor_avisar_desborde();
@@ -158,13 +162,16 @@ static void IRAM_ATTR __attribute__((noinline)) lazo_ctrl(void)
             REG_WRITE(GPIO_OUT_W1TS_REG, mascara);
         }
 
-        /* Trabajo del lazo (encoders, PID y ESC): llega con la Fase 4. Por
-         * ahora solo la carga sintetica opcional del comando carga_ctrl. */
+        /* Trabajo del lazo. P4a: la orden de prueba de motores o la parada.
+         * Encoders y PID llegan con P4b y P5a. Antes, la carga sintetica
+         * opcional del comando carga_ctrl. */
         uint32_t carga = g_carga_ciclos;
         if (carga) {
             while ((esp_cpu_get_cycle_count() - c0) < carga) {
             }
         }
+        /* Reloj de T_ctrl en ms, con las activaciones que se acaban de perder. */
+        motores_ciclo(g_activaciones + g_perdidas + (avisos - 1));
 
         if (mascara) {
             REG_WRITE(GPIO_OUT_W1TC_REG, mascara);
@@ -177,10 +184,10 @@ static void IRAM_ATTR __attribute__((noinline)) lazo_ctrl(void)
         if (avisos > 1) {
             g_perdidas += avisos - 1;
             hay_previo = false;
-            bool armado = motores_armados();
+            bool armado = motores_armados_ctrl();
             anotar_perdida(avisos - 1, armado);
             if (armado && (avisos - 1) >= PERDIDAS_FALLA) {
-                /* P4a: aqui se ponen las ruedas en parada antes de avisar. */
+                motores_parar(); /* ruedas en parada antes de avisar */
                 supervisor_avisar_desborde();
             }
         }
@@ -209,6 +216,11 @@ static void tarea_ctrl(void *arg)
 {
     (void)arg;
     s_handle_ctrl = xTaskGetCurrentTaskHandle(); /* antes de que la ISR lo use */
+
+    /* ESC del robot de menuconfig, con pulsos de parada, antes de que arranque
+     * el lazo. Sin robot no toca ningun pin. T_supervisor revisa el resultado
+     * en Boot (motores_inicio_ok). */
+    motores_iniciar();
 
     gptimer_config_t cfg = {
         .clk_src = GPTIMER_CLK_SRC_DEFAULT,

@@ -41,6 +41,7 @@ extern QueueHandle_t mb_ctrl_cmd;    /* T_supervisor -> T_nav: orden_ctrl_t */
 extern QueueHandle_t mb_gains;       /* T_supervisor -> T_ctrl: striker::WheelGains */
 extern QueueHandle_t mb_nav_status;  /* T_nav -> T_supervisor: estado_nav_t */
 extern QueueHandle_t mb_imu_cal;     /* T_imu -> T_supervisor: cal_imu_t */
+extern QueueHandle_t mb_motor_test;  /* T_supervisor -> T_ctrl: orden_motor_t (P4a) */
 
 /* Colas. */
 extern QueueHandle_t q_route;   /* T_supervisor -> T_nav: striker::RouteSpec, 1 elemento */

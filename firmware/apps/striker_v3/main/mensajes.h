@@ -27,6 +27,8 @@ typedef enum {
     CMD_REARMAR,        /* salir de Falla, si la causa ya no esta */
     CMD_SIMULAR,        /* solo consola, solo P3b; arg = sim_t */
     CMD_REINICIAR_ENLACE, /* solo consola: borra las medidas del enlace */
+    CMD_MOTOR,          /* solo consola (P4a): prueba de un motor en Calibracion;
+                           arg = motor (1..3), valor = % con signo, duracion_ms */
 } tipo_cmd_t;
 
 /* Simulaciones de P3b (no hay sensores todavia). Se quitan en P4b/P4c. */
@@ -47,8 +49,10 @@ typedef struct {
     int64_t t_us;    /* llegada (esp_timer_get_time) */
     uint32_t ip;     /* remitente (orden de red), solo ORIGEN_RED */
     uint16_t puerto; /* remitente (orden del host) */
-    uint16_t reservado;
-} comando_t; /* 24 B; el diseno permite hasta 64 B */
+    int16_t valor;   /* CMD_MOTOR: potencia en % con signo (negativa = atras) */
+    uint32_t duracion_ms; /* CMD_MOTOR */
+    uint32_t reservado;
+} comando_t; /* 32 B; el diseno permite hasta 64 B */
 
 /* ---------------------------------------------------------------------- */
 /* Fallas                                                                  */
@@ -80,6 +84,16 @@ typedef struct {
     float w_rad_s;
     uint32_t reservado2;
 } orden_ctrl_t;
+
+/* mb_motor_test: T_supervisor -> T_ctrl (P4a, no estaba en la tabla 3.4).
+ * Orden de prueba de motores del modo Calibracion. T_ctrl la aplica una sola
+ * vez: desde que la ve hasta que se cumple la duracion, llega otra orden o se
+ * sale del modo armado; despues nunca la retoma. 20 B. */
+typedef struct {
+    float pct[3];         /* potencia con signo de cada motor (R, L, B), ya limitada */
+    uint32_t seq;         /* sube con cada orden */
+    uint32_t duracion_ms; /* 0 = cancelar lo que haya */
+} orden_motor_t;
 
 /* mbuf_telemetry: T_nav -> T_telemetry. En P3b la pose va en cero: el
  * estimador llega con P6b. */
@@ -139,3 +153,4 @@ typedef struct {
 MENSAJES_ASSERT(sizeof(comando_t) <= 64, "comando_t: hasta 64 B (tabla 3.4)");
 MENSAJES_ASSERT(sizeof(orden_ctrl_t) == 32, "orden_ctrl_t: 32 B (tabla 3.4)");
 MENSAJES_ASSERT(sizeof(consigna_ruedas_t) == 24, "consigna_ruedas_t: 24 B (tabla 3.4)");
+MENSAJES_ASSERT(sizeof(orden_motor_t) == 20, "orden_motor_t: 20 B");

@@ -1,10 +1,13 @@
 /*
  * Striker v3 - firmware unificado para Striker 1 y Striker 2 (ESP32-S3).
  *
- * Estado actual (P3b): todas las tareas de la Entrega 1, el lazo de 1 kHz
+ * Estado actual (P4a): todas las tareas de la Entrega 1, el lazo de 1 kHz
  * despertado por el gptimer, la medicion de tiempos, las primitivas entre
- * tareas, la maquina de modos y el enlace WiFi con latido. No configura
- * ningun pin de motor: nada se mueve, aunque el modo diga teleop o ruta.
+ * tareas, la maquina de modos, el enlace WiFi con latido y el driver de los
+ * ESC. Los pines de motor solo se configuran si se elige un robot en
+ * menuconfig (por defecto, ninguno), y entonces arrancan con pulsos de
+ * parada. Un motor solo se mueve con el comando "motor", en modo calibracion,
+ * con limite de potencia y de tiempo. Teleop, Ruta y Autotune no mueven nada.
  */
 #include <stdio.h>
 
@@ -13,6 +16,7 @@
 #include "nvs_flash.h"
 
 #include "consola.h"
+#include "motores.h"
 #include "tareas.h"
 
 /* NVS por defecto: la usa el WiFi para su calibracion de radio. Si la
@@ -35,7 +39,7 @@ static void iniciar_nvs(void)
 
 void app_main(void)
 {
-    printf("\nStriker v3 (P3b: modos y enlace WiFi). Ningun pin de motor configurado.\n");
+    printf("\nStriker v3 (P4a: ESC). Robot de menuconfig: %s.\n", motores_robot_nombre());
     iniciar_nvs();
     /* Pila de red y bucle de eventos: antes de las tareas que abren sockets. */
     ESP_ERROR_CHECK(esp_netif_init());

@@ -5,8 +5,9 @@ Envia el latido {"t":"hb","seq":N} cada 100 ms a la placa, muestra la
 telemetria y las respuestas, y mide cuanto tarda la placa en volver a Idle
 cuando el latido se corta. Solo usa la biblioteca estandar de Python 3.
 
-Solo para la segunda placa: en P3b ningun modo mueve motores, pero el script
-pide teleop. No lo use con un firmware que ya maneje los ESC.
+Solo para la segunda placa. El script pide teleop, que hasta P4a no mueve
+motores (en P4a solo se mueve un motor con el comando "motor" de la consola,
+en modo calibracion). Cuando teleop mueva motores, no lo use con el robot.
 
 Uso:
   python latido_pc.py --ip 192.168.43.17                    # latido y telemetria
