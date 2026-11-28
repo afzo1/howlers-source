@@ -52,6 +52,6 @@ La carga de cada núcleo es 100 % menos lo que usó su tarea `IDLE0` o `IDLE1` d
 | Duración vacía | `stats` con `carga_ctrl 0` | `duracion` menor a 5 µs (en la placa, 0,06–0,12 µs) |
 | Cadena de medida | `carga_ctrl 20`, `stats reset`, 60 s, `stats` | `duracion` y `cap_ancho` ≈ 20 µs; carga del Core 1 ≈ 2 % |
 | Multímetro | `carga_ctrl 20` y el multímetro en voltaje DC entre GPIO 14 y GND | Promedio = 20 µs ÷ 1000 µs × V del pin 3V3: ~66 mV con 3,30 V |
-| Reloj externo | Monitor normal y `conteo on`; después `Ctrl+T` y `Ctrl+I`, para que el monitor ponga la hora de la PC en cada línea; 10 min | (activaciones finales − iniciales) ÷ segundos de la PC ≈ 1000 por segundo (±0,01 %). Con `idf.py monitor --timestamps` desde el principio, la consola no dejó escribir el comando |
+| Reloj externo | Monitor normal y `conteo on`; después `Ctrl+T` y luego la tecla `I` sola, para que el monitor ponga la hora de la PC en cada línea (en la terminal de VS Code, `Ctrl+I` lo captura el editor); 10 min | (activaciones finales − iniciales) ÷ segundos de la PC ≈ 1000 por segundo (±0,01 %). Con `idf.py monitor --timestamps` desde el principio, la consola no dejó escribir el comando |
 
 Resultados medidos en la placa: [`2026-11-28_p2_p3a.md`](../../../docs/striker_v3/pruebas/2026-11-28_p2_p3a.md).
