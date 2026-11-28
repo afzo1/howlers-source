@@ -340,7 +340,7 @@ static void probar_motor(const comando_t *c, int64_t ahora)
     uint32_t seq = escribir_orden_motor(v, ms);
     if (pct == 0) {
         s_prueba_activa = false;
-        sup_log(ahora, "consola: motor %d (%s) al 0 %%: ESC en parada; sigue en %s", n, motores_nombre(n - 1),
+        sup_log(ahora, "consola: motor %d, %s, al 0 %%: ESC en parada; sigue en %s", n, motores_nombre(n - 1),
                 modos_nombre(s_modo));
         return;
     }
@@ -350,7 +350,7 @@ static void probar_motor(const comando_t *c, int64_t ahora)
     s_prueba_seq = seq;
     s_prueba_motor = n;
     s_prueba_fin_us = ahora + (int64_t)ms * 1000;
-    sup_log(ahora, "consola: motor %d (%s) al %d %% %s durante %lu ms (acelerador %u us, sentido %u us)", n,
+    sup_log(ahora, "consola: motor %d, %s, al %d %% %s durante %lu ms (acelerador %u us, sentido %u us)", n,
             motores_nombre(n - 1), abs(pct), pct < 0 ? "atras" : "adelante", (unsigned long)ms,
             (unsigned)acelerador, (unsigned)sentido);
 }
