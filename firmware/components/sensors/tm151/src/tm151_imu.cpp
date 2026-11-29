@@ -74,6 +74,9 @@ Status Tm151Imu::read(ImuSample& out) noexcept
     std::uint32_t cpu = esp_cpu_get_cycle_count() - c0;
     const TimeUs plazo = t.t_request_us + static_cast<TimeUs>(cfg_.response_timeout_us);
 
+    // Lee hasta tener una respuesta de angulos o hasta el plazo. La TM151
+    // puede enviar tambien tramas por su cuenta: las que no son de angulos se
+    // descartan y se sigue leyendo.
     std::size_t n = uart_.readUntil(rx_, TM151_LARGO_RPY, plazo);
     t.t_end_us = esp_timer_get_time();
     std::uint32_t c1 = esp_cpu_get_cycle_count();
@@ -82,20 +85,40 @@ Status Tm151Imu::read(ImuSample& out) noexcept
     std::size_t faltan = 0;
     tm151_rpy_t rpy{};
     tm151_resultado_t r = tm151_buscar_rpy(rx_, n, &rpy, &inicio, &faltan);
-
-    // Llegaron los 25 B, pero la trama empezó tarde: se lee lo que falta, una vez.
-    if (n == TM151_LARGO_RPY && faltan > 0 && (r == TM151_INCOMPLETA || r == TM151_SIN_CABECERA)) {
-        std::size_t parcial = n - inicio;
-        if (parcial + faltan <= sizeof(rx_)) {
+    tm151_resultado_t malo = TM151_OK;  // primera trama completa que no sirvio
+    while (r != TM151_OK && n > 0) {
+        std::size_t pedir;
+        if (r == TM151_INCOMPLETA) {
+            std::size_t parcial = n - inicio;  // se guarda el principio de la trama
             std::memmove(rx_, rx_ + inicio, parcial);
-            cpu += esp_cpu_get_cycle_count() - c1;
-            std::size_t m = uart_.readUntil(rx_ + parcial, faltan, plazo);
-            t.t_end_us = esp_timer_get_time();
-            c1 = esp_cpu_get_cycle_count();
-            total += m;
-            t.resynced = true;
-            r = tm151_buscar_rpy(rx_, parcial + m, &rpy, &inicio, &faltan);
+            n = parcial;
+            pedir = faltan;
+        } else {
+            if ((r == TM151_CRC_MALO || r == TM151_OTRA_TRAMA) && malo == TM151_OK) {
+                malo = r;
+            }
+            const bool aa = (rx_[n - 1] == TM151_CABECERA_1);  // puede empezar una trama
+            n = aa ? 1 : 0;
+            rx_[0] = TM151_CABECERA_1;
+            pedir = TM151_LARGO_RPY - n;
         }
+        if (n + pedir > sizeof(rx_)) {
+            pedir = sizeof(rx_) - n;
+        }
+        cpu += esp_cpu_get_cycle_count() - c1;
+        std::size_t m = uart_.readUntil(rx_ + n, pedir, plazo);
+        t.t_end_us = esp_timer_get_time();
+        c1 = esp_cpu_get_cycle_count();
+        t.resynced = true;
+        if (m == 0) {
+            break;  // vencio el plazo
+        }
+        n += m;
+        total += m;
+        r = tm151_buscar_rpy(rx_, n, &rpy, &inicio, &faltan);
+    }
+    if (r != TM151_OK && r != TM151_INCOMPLETA && malo != TM151_OK) {
+        r = malo;  // para el diagnostico: lo que llego en lugar de los angulos
     }
 
     t.bytes = static_cast<std::uint8_t>(total > 255 ? 255 : total);

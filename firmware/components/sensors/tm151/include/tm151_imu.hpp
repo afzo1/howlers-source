@@ -3,8 +3,9 @@
 // Cada read() es una transacción completa por la UART: descarta lo que haya
 // llegado, envía el pedido de ángulos (13 B), espera la respuesta (25 B) y la
 // decodifica con tm151_protocolo.h. Lee exactamente el largo de la respuesta:
-// la lectura vuelve apenas llega el último byte, no al vencer la espera. Si
-// la cabecera llega corrida (bytes sueltos antes), lee lo que falta una vez.
+// la lectura vuelve apenas llega el último byte, no al vencer la espera. La
+// TM151 de Striker 1 también envía tramas por su cuenta: las que no son de
+// ángulos se descartan y se sigue leyendo hasta la respuesta o el plazo.
 //
 // Quién llama qué:
 //  - init(): una vez, desde app_main (Core 0): la interrupción de la UART
@@ -41,7 +42,7 @@ struct Tm151Transaction {
     Status status{Status::NotReady};      ///< Ok, Timeout (sin respuesta o incompleta) o BusError.
     tm151_resultado_t frame{TM151_SIN_CABECERA};
     bool request_sent{false};             ///< false si la IMU estaba muda (prueba).
-    bool resynced{false};                 ///< La cabecera no llegó al principio.
+    bool resynced{false};                 ///< Hizo falta leer más (cabecera corrida u otra trama antes).
     bool repeated{false};                 ///< Misma marca de tiempo que la respuesta anterior.
     std::uint8_t bytes{0};                ///< Bytes recibidos en total.
     TimeUs t_request_us{0};               ///< Justo antes de escribir el pedido.
@@ -76,7 +77,7 @@ private:
     Tm151Config cfg_;
     hal::UartPort uart_;
     std::uint8_t request_[TM151_LARGO_PEDIDO]{};
-    std::uint8_t rx_[2 * TM151_LARGO_RPY]{};
+    std::uint8_t rx_[2 * (TM151_CARGA_MAX + 5)]{};  // cabe la trama más larga del protocolo
     Tm151Transaction last_{};
     bool have_prev_{false};
     std::uint32_t prev_stamp_us_{0};

@@ -30,7 +30,7 @@ A 115 200 baudios, pedido y respuesta ocupan la línea unos 3,3 ms, más lo que 
 ## Lo que entrega `Tm151Imu`
 
 - `init()`: abre la UART (8N1, sin control de flujo). Striker v3 lo llama desde `app_main`, así que la interrupción de la UART queda en el Core 0.
-- `read()`: una transacción completa. Descarta lo que haya llegado, envía el pedido, espera la respuesta hasta `response_timeout_us` y la decodifica. Devuelve `Ok`, `Timeout` (no llegó nada o llegó incompleta) o `BusError` (CRC malo, otra trama, bytes sin cabecera o un ángulo que no es un número).
+- `read()`: una transacción completa. Descarta lo que haya llegado, envía el pedido y lee hasta tener una respuesta de ángulos o hasta `response_timeout_us`. La TM151 de Striker 1 también envía tramas por su cuenta (en el robot, la mitad de lo que llegaba): las que no son de ángulos se descartan y se sigue leyendo. Devuelve `Ok`, `Timeout` (no llegó nada o llegó incompleta) o `BusError` (CRC malo, otra trama, bytes sin cabecera o un ángulo que no es un número).
 - La muestra: rumbo en radianes en [−π, π), con el sentido de la TM151; velocidad de giro con dos respuestas seguidas y el reloj de la IMU (si la marca se repite, la IMU todavía no tenía un dato nuevo); aceleraciones en 0, porque la respuesta de ángulos no las trae; `calibration` en 3, porque la TM151 no la informa en esa respuesta.
 - `last()`: detalle de la última transacción (instantes del pedido y de la respuesta, ciclos de CPU, bytes, resultado). Con eso `striker_v3` mide el tiempo de respuesta y el de CPU.
 - `setMute(true)`: no envía el pedido, para probar qué pasa si la IMU no responde.
