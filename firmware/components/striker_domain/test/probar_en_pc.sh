@@ -21,3 +21,13 @@ c++ "${banderas[@]}" -I"$core" -I"$dom/include" "$aqui/prueba_encoder_velocity.c
 c++ "${banderas[@]}" -I"$core" -I"$dom/include" "$aqui/prueba_gyro_heading.cpp" \
     "$dom/src/gyro_heading.cpp" -o "$tmp/prueba_gyro_heading"
 "$tmp/prueba_gyro_heading"
+
+# PidExt contra pid_ext.c del banco, compilado tal cual (en C).
+banco="$(cd "$dom/../control/pid_lib/autotuning_rnn" && pwd)"
+cc -std=gnu99 -O1 -g -w -fsanitize=address,undefined -fno-omit-frame-pointer -I"$banco/include" \
+    -c "$banco/pid_ext.c" -o "$tmp/pid_ext_banco.o"
+c++ "${banderas[@]}" -I"$core" -I"$dom/include" -I"$banco/include" -c "$aqui/prueba_pid_ext.cpp" \
+    -o "$tmp/prueba_pid_ext.o"
+c++ "${banderas[@]}" -I"$core" -I"$dom/include" -c "$dom/src/pid_ext.cpp" -o "$tmp/pid_ext.o"
+c++ "${banderas[@]}" "$tmp/prueba_pid_ext.o" "$tmp/pid_ext.o" "$tmp/pid_ext_banco.o" -o "$tmp/prueba_pid_ext"
+"$tmp/prueba_pid_ext"
