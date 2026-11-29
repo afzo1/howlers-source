@@ -267,6 +267,30 @@ static int cmd_imu(int argc, char **argv)
     return 1;
 }
 
+static int cmd_imu_crudo(int argc, char **argv)
+{
+    const robot_config_t *cfg = require_robot();
+    if (!cfg) {
+        return 1;
+    }
+    if (cfg->imu != IMU_TM151_UART) {
+        printf("imu_crudo es solo para la TM151 de Striker 1.\n");
+        return 1;
+    }
+    int secs = 20;
+    bool listen_only = false;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "escuchar") == 0) {
+            listen_only = true;
+        } else if (!parse_int(argv[i], &secs) || secs < 1 || secs > 120) {
+            printf("Uso: imu_crudo [segundos 1..120] [escuchar]\n");
+            return 1;
+        }
+    }
+    console_flush_keys();
+    return tm151_raw_test(cfg->imu_uart_tx, cfg->imu_uart_rx, secs, listen_only, console_key_pressed);
+}
+
 /* ----------------------------------------------------------------- registro */
 
 void register_sensor_cmds(void)
@@ -277,6 +301,9 @@ void register_sensor_cmds(void)
         {.command = "i2c", .help = "Busca dispositivos en los buses I2C del robot", .func = &cmd_i2c},
         {.command = "imu", .help = "Prueba la IMU (BNO055 en Striker 2, TM151 en Striker 1)",
          .hint = "[segundos]", .func = &cmd_imu},
+        {.command = "imu_crudo",
+         .help = "TM151: giroscopio, acelerometro y magnetometro sin procesar, y las tramas que envia sola",
+         .hint = "[segundos] [escuchar]", .func = &cmd_imu_crudo},
     };
     for (size_t i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
         ESP_ERROR_CHECK(esp_console_cmd_register(&cmds[i]));

@@ -49,6 +49,7 @@ Conectar la placa por el conector USB-C marcado **COM** (chip CH343), no por el 
 | `encoders [segundos]` | Ángulo y tensión de los tres encoders, 5 veces por segundo; al final, el mínimo y el máximo de cada uno (con las ruedas quietas, su diferencia es el ruido) |
 | `i2c` | Busca dispositivos en cada bus I2C del robot |
 | `imu [segundos]` | BNO055: orientación y estado de calibración. TM151: le pide los ángulos, como `robot-mov`, y los muestra |
+| `imu_crudo [segundos] [escuchar]` | Solo TM151: le pide los datos sin procesar (giroscopio, acelerómetro y magnetómetro) 10 veces por segundo y muestra el giro del eje z, su integral sin el sesgo de los primeros 2 s, el campo magnético y su ángulo; al final cuenta las tramas de cada tipo, también las que la TM151 envía sola. Con `escuchar` no le envía nada. Sirve para saber si el giroscopio ve un giro aunque el rumbo no cambie |
 | `wifi` | Lista las redes WiFi cercanas y su señal |
 | `armar` · `desarmar` | Habilita o bloquea las órdenes de motor |
 | `parar` | Pone los tres motores en parada |
@@ -83,7 +84,7 @@ Las señales a los ESC son pulsos a 50 Hz, igual que en los firmwares originales
 | `main/esc.c` | Salidas MCPWM hacia los ESC |
 | `main/encoders.c` | Lectura analógica de los AS5600 |
 | `main/cmd_basic.c` | `info`, `robot`, `pines`, `identificar`, `wifi` |
-| `main/cmd_sensors.c` | `encoders`, `i2c`, `imu` |
+| `main/cmd_sensors.c` | `encoders`, `i2c`, `imu`, `imu_crudo` |
 | `main/imu_tm151.c` | Prueba de la TM151 con la biblioteca del fabricante (`components/sensors/tm151/v1_striker1`) |
 | `main/cmd_motors.c` | `armar`, `desarmar`, `parar`, `motor`, `girar` |
 | `sdkconfig.defaults` | Placa N16R8: 16 MB de flash, PSRAM octal, consola por UART0 |
