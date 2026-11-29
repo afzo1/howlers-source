@@ -90,6 +90,9 @@ esp_err_t ulp_enc_registrar_avisos(void (*al_aviso)(void), void (*al_error)(void
 /* IRAM, sin bloquear: la ultima ronda (seqlock, hasta 3 intentos). false si
  * no se logro una copia coherente (se cuenta en fallidas). */
 bool ulp_enc_leer(ulp_enc_muestra_t *m);
+/* T_ctrl (IRAM): contador de rondas del ULP, sin seqlock. Si avanza, el
+ * ULP esta vivo aunque la ultima lectura coherente haya fallado. */
+uint32_t ulp_enc_ronda(void);
 
 /* IRAM: mV calibrados del encoder i para un valor crudo (tabla con
  * interpolacion lineal cada 64 cuentas). */

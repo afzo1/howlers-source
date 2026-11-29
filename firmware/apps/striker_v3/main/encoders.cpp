@@ -50,6 +50,8 @@ ulp_enc_previo_t s_previo{};
 ulp_enc_muestra_t s_ultima{};
 bool s_hay_ultima = false;
 std::uint32_t s_sin_ronda_ms = 0;
+std::uint32_t s_ronda_vista = 0;  // contador de rondas del ULP en la activacion anterior
+bool s_hay_ronda = false;
 std::uint32_t s_cuenta_estado = 0;
 float s_t_us = 0.0f;  // tiempo del ULP acumulado (para las medias de las órdenes)
 
@@ -227,8 +229,15 @@ extern "C" bool IRAM_ATTR encoders_ciclo(std::uint32_t ahora_ms, std::uint32_t s
     if (!s_hay || !s_inicio_ok) {
         return false;
     }
+    // Vida del ULP: que su contador de rondas avance (una palabra, se lee entera).
+    // Una lectura coherente que falla porque choco con la escritura del ULP no
+    // es una perdida: solo se salta esa muestra.
+    const std::uint32_t r = ulp_enc_ronda();
+    const bool avanza = s_hay_ronda && r != s_ronda_vista;
+    s_ronda_vista = r;
+    s_hay_ronda = true;
     ulp_enc_muestra_t m;
-    bool nueva = ulp_enc_leer(&m) && (!s_hay_ultima || m.ronda != s_ultima.ronda);
+    const bool nueva = ulp_enc_leer(&m) && (!s_hay_ultima || m.ronda != s_ultima.ronda);
     bool se_perdio = false;
     std::uint16_t mv[ENC_N];
     if (nueva) {
@@ -243,12 +252,15 @@ extern "C" bool IRAM_ATTR encoders_ciclo(std::uint32_t ahora_ms, std::uint32_t s
         }
         s_ultima = m;
         s_hay_ultima = true;
-        s_sin_ronda_ms = 0;
-        s_ok = true;
     } else {
         for (int i = 0; i < ENC_N; i++) {
             mv[i] = s_hay_ultima ? ulp_enc_mv(i, s_ultima.crudo[i]) : 0;
         }
+    }
+    if (avanza) {
+        s_sin_ronda_ms = 0;
+        s_ok = true;
+    } else {
         s_sin_ronda_total = s_sin_ronda_total + 1;
         if (++s_sin_ronda_ms >= kSinRondaMs && s_ok) {
             s_ok = false;  // el ULP dejó de publicar: UlpLost

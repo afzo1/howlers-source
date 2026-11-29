@@ -13,9 +13,11 @@
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_attr.h"
+#include "esp_cpu.h"
 #include "esp_private/adc_share_hw_ctrl.h"
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
+#include "sdkconfig.h"
 #include "ulp_common.h"
 #include "ulp_main.h" /* variables del ULP (lo genera ESP-IDF al compilar ulp/ulp_main.c) */
 #include "ulp_riscv.h"
@@ -29,6 +31,8 @@ extern const uint8_t ulp_main_bin_end[] asm("_binary_ulp_main_bin_end");
 #define TABLA_N        (4096 / TABLA_PASO + 1)
 #define CAL_MIN_US     100000      /* ventana minima para calibrar el reloj del ULP */
 #define RONDA_LARGA_US 500         /* si las 3 conversiones no caben en 250 us */
+/* Si la lectura choca con la escritura del ULP (unos us), se insiste hasta 20 us. */
+#define ESPERA_LECTURA_CICLOS (20u * CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ)
 
 /* Variables del ULP: siempre se leen y escriben como volatile de 32 bits. */
 #define ULP(v)       (*(volatile uint32_t *)&ulp_##v)
@@ -210,30 +214,41 @@ esp_err_t ulp_enc_registrar_avisos(void (*al_aviso)(void), void (*al_error)(void
 
 bool IRAM_ATTR ulp_enc_leer(ulp_enc_muestra_t *m)
 {
-    for (int intento = 0; intento < 3; intento++) {
+    /* El ULP escribe una ronda en unos pocos us cada 250 us. Si la lectura cae
+     * en ese momento, se repite hasta que el ULP termine (como mucho 20 us). */
+    uint32_t t0 = esp_cpu_get_cycle_count();
+    for (;;) {
         uint32_t s1 = ULP(secuencia);
-        __atomic_thread_fence(__ATOMIC_SEQ_CST);
-        uint32_t r0 = ULP_ARR(crudo, 0);
-        uint32_t r1 = ULP_ARR(crudo, 1);
-        uint32_t r2 = ULP_ARR(crudo, 2);
-        uint32_t inv = ULP(invalidos);
-        uint32_t cc = ULP(ccount);
-        uint32_t ro = ULP(ronda);
-        __atomic_thread_fence(__ATOMIC_SEQ_CST);
-        uint32_t s2 = ULP(secuencia);
-        if (s1 == s2 && (s1 & 1u) == 0) {
-            m->ronda = ro;
-            m->ccount = cc;
-            m->crudo[0] = (uint16_t)r0;
-            m->crudo[1] = (uint16_t)r1;
-            m->crudo[2] = (uint16_t)r2;
-            m->invalidos = (uint16_t)inv;
-            return true;
+        if ((s1 & 1u) == 0) {
+            __atomic_thread_fence(__ATOMIC_SEQ_CST);
+            uint32_t r0 = ULP_ARR(crudo, 0);
+            uint32_t r1 = ULP_ARR(crudo, 1);
+            uint32_t r2 = ULP_ARR(crudo, 2);
+            uint32_t inv = ULP(invalidos);
+            uint32_t cc = ULP(ccount);
+            uint32_t ro = ULP(ronda);
+            __atomic_thread_fence(__ATOMIC_SEQ_CST);
+            if (ULP(secuencia) == s1) {
+                m->ronda = ro;
+                m->ccount = cc;
+                m->crudo[0] = (uint16_t)r0;
+                m->crudo[1] = (uint16_t)r1;
+                m->crudo[2] = (uint16_t)r2;
+                m->invalidos = (uint16_t)inv;
+                return true;
+            }
         }
         s_reintentos = s_reintentos + 1;
+        if ((uint32_t)(esp_cpu_get_cycle_count() - t0) > ESPERA_LECTURA_CICLOS) {
+            s_fallidas = s_fallidas + 1;
+            return false;
+        }
     }
-    s_fallidas = s_fallidas + 1;
-    return false;
+}
+
+uint32_t IRAM_ATTR ulp_enc_ronda(void)
+{
+    return ULP(ronda); /* una palabra de 32 bits: se lee entera aunque el ULP escriba */
 }
 
 uint16_t IRAM_ATTR ulp_enc_mv(int i, uint16_t crudo)
