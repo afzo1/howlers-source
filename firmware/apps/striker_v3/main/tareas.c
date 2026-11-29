@@ -2,7 +2,7 @@
  * Striker v3 - tareas de FreeRTOS.
  *
  * Nucleos, prioridades y periodos de la Entrega 1 (seccion 3):
- *   Core 1: T_ctrl 22 (1 ms, la despierta el gptimer), T_imu 21 (10 ms),
+ *   Core 1: T_ctrl 22 (1 ms, la despierta el gptimer), T_imu 21 (20 o 10 ms),
  *           T_nav 20 (10 ms, desfasada 6 ms), T_range 18 (50 ms).
  *   Core 0: T_supervisor 19 (20 ms y avisos), T_net 15 (datagramas),
  *           T_telemetry 12 (tramas de T_nav, cada 20 ms), T_autotune 10
