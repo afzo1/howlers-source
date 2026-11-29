@@ -4,28 +4,22 @@
 // elegido (robot.cpp), la abre desde app_main y la usa desde T_imu.
 #include "imu.h"
 
+#include <cmath>
 #include <cstring>
 
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
-#include "sdkconfig.h"
 #include "tm151_imu.hpp"
 
 #include "primitivas.h"
 #include "robot.hpp"
 
-#ifndef CONFIG_STRIKER_IMU_PERIODO_MS
-#define CONFIG_STRIKER_IMU_PERIODO_MS 10
-#endif
-
 namespace {
 
-constexpr int kPuerto = 1;                   // UART1 (la UART0 es la consola)
-constexpr std::uint32_t kBaudios = 115200;   // la TM151 de Striker 1 (striker_hw_test)
-constexpr std::uint32_t kEsperaUs = 8000;    // mide respuestas de más de 5 ms sin pisar el periodo
-constexpr std::uint32_t kPeriodoMs = CONFIG_STRIKER_IMU_PERIODO_MS;
-constexpr std::uint32_t kEdadMaxMs = kPeriodoMs * 5 / 2;  // 25 ms con 10 ms (Entrega 1, tabla 3.4)
+constexpr int kPuerto = 1;                  // UART1 (la UART0 es la consola)
+constexpr std::uint32_t kBaudios = 115200;  // la TM151 de Striker 1 (striker_hw_test)
+constexpr std::uint32_t kSinDatosMs = 100;  // para anotar el error "sin datos"
 constexpr float kGradosPorRad = 57.2957795f;
 
 bool hayImu()
@@ -42,7 +36,6 @@ striker::Tm151Config configDelRobot()
     c.tx_gpio = kRobotElegido.imu_uart.tx;
     c.rx_gpio = kRobotElegido.imu_uart.rx;
     c.baud = kBaudios;
-    c.response_timeout_us = kEsperaUs;
     return c;
 }
 
@@ -58,24 +51,23 @@ volatile bool s_hay_ok = false;
 
 // Lo que se publica para la consola (seqlock: impar mientras T_imu escribe).
 struct Publicado {
-    bool hay_respuesta;
+    bool hay_muestra;
     std::uint32_t primera_ms;
     float rumbo_gr;
+    float giro_gr_s;
+    float sesgo_gr_s;
+    bool sesgo_ok;
+    bool quieto;
     float alabeo_gr;
     float cabeceo_gr;
-    float giro_gr_s;
+    float acel_g[3];
+    float mag_modulo;
     std::uint32_t marca_us;
-    std::uint8_t qos;
     std::uint16_t de_id;
-    std::uint32_t pedidos;
-    std::uint32_t respuestas;
-    std::uint32_t sin_respuesta;
-    std::uint32_t incompletas;
-    std::uint32_t crc_malo;
-    std::uint32_t otras;
-    std::uint32_t corridas;
-    std::uint32_t repetidas;
-    std::uint32_t mudas;
+    bool hay_estado;
+    float temperatura_c;
+    std::uint16_t frecuencia_hz;
+    striker::Tm151Counters cnt;
     const char* ultimo_error;
     std::uint32_t ultimo_error_ms;
 };
@@ -138,7 +130,7 @@ extern "C" const char* imu_error(void)
 
 extern "C" std::uint32_t imu_periodo_ms(void)
 {
-    return kPeriodoMs;
+    return IMU_PERIODO_MS;
 }
 
 extern "C" void imu_ciclo(std::int64_t liberacion_us)
@@ -149,56 +141,65 @@ extern "C" void imu_ciclo(std::int64_t liberacion_us)
     std::int64_t inicio = esp_timer_get_time();
     med_registrar(&g_med_imu_inicio, (inicio > liberacion_us) ? static_cast<std::uint32_t>(inicio - liberacion_us) : 0);
 
+    const striker::Tm151Counters antes = s_imu.counters();
     striker::ImuSample m{};
     striker::Status st = s_imu.read(m);
-    const striker::Tm151Transaction& t = s_imu.last();
-    s_t.pedidos++;
-    if (!t.request_sent) {
-        s_t.mudas++;
+    const striker::Tm151Read& r = s_imu.last();
+    const striker::Tm151Counters& c = s_imu.counters();
+    for (int k = 0; k < r.n_dt; k++) {
+        med_registrar(&g_med_imu_dt, r.dt_us[k]);
     }
-    if (t.resynced) {
-        s_t.corridas++;
-    }
+
     if (st == striker::Status::Ok) {
-        s_t.respuestas++;
-        if (t.repeated) {
-            s_t.repetidas++;
-        }
-        med_registrar(&g_med_imu_resp, static_cast<std::uint32_t>(t.t_end_us - t.t_request_us));
         xQueueOverwrite(mb_imu, &m);
-        s_t.rumbo_gr = t.rpy.rumbo_gr;
-        s_t.alabeo_gr = t.rpy.alabeo_gr;
-        s_t.cabeceo_gr = t.rpy.cabeceo_gr;
-        s_t.giro_gr_s = m.yaw_rate_rad_s * kGradosPorRad;
-        s_t.marca_us = t.rpy.marca_us;
-        s_t.qos = t.rpy.qos;
-        s_t.de_id = t.rpy.de_id;
-        std::uint32_t ms = static_cast<std::uint32_t>(t.t_end_us / 1000);
-        if (!s_t.hay_respuesta) {
-            s_t.hay_respuesta = true;
+        const striker::GyroHeading::State& h = s_imu.heading();
+        const tm151_crudo_t& cr = s_imu.raw();
+        s_t.rumbo_gr = h.yaw_rad * kGradosPorRad;
+        s_t.giro_gr_s = h.rate_rad_s * kGradosPorRad;
+        s_t.sesgo_gr_s = h.bias_rad_s * kGradosPorRad;
+        s_t.sesgo_ok = h.bias_ok;
+        s_t.quieto = h.still;
+        s_t.alabeo_gr = s_imu.rollDeg();
+        s_t.cabeceo_gr = s_imu.pitchDeg();
+        for (int i = 0; i < 3; i++) {
+            s_t.acel_g[i] = cr.acel_g[i];
+        }
+        s_t.mag_modulo = std::sqrt(cr.mag[0] * cr.mag[0] + cr.mag[1] * cr.mag[1] + cr.mag[2] * cr.mag[2]);
+        s_t.marca_us = cr.marca_us;
+        s_t.de_id = s_imu.imuId();
+        std::uint32_t ms = static_cast<std::uint32_t>(m.t_us / 1000);
+        if (!s_t.hay_muestra) {
+            s_t.hay_muestra = true;
             s_t.primera_ms = ms;
         }
         s_ultimo_ok_ms = ms;
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
         s_hay_ok = true;
-    } else if (st == striker::Status::Timeout) {
-        if (t.bytes == 0) {
-            s_t.sin_respuesta++;
-            anotarError(t.request_sent ? "sin respuesta" : "sin respuesta (imu muda)");
-        } else {
-            s_t.incompletas++;
-            anotarError("respuesta incompleta");
-        }
-    } else {
-        if (t.frame == TM151_CRC_MALO) {
-            s_t.crc_malo++;
-            anotarError("CRC malo");
-        } else {
-            s_t.otras++;
-            anotarError((t.frame == TM151_SIN_CABECERA) ? "bytes sin cabecera AA 55" : "otra trama");
-        }
     }
-    med_registrar(&g_med_imu_cpu, t.cpu_cycles);
+    if (s_imu.haveStatus()) {
+        s_t.hay_estado = true;
+        s_t.temperatura_c = s_imu.statusFrame().temperatura_c;
+        s_t.frecuencia_hz = s_imu.statusFrame().frecuencia_hz;
+    }
+
+    // Errores, para la consola y para el aviso del supervisor.
+    if (c.restarts != antes.restarts) {
+        anotarError("la TM151 se reinicio (su reloj volvio a empezar)");
+    } else if (c.gaps != antes.gaps) {
+        anotarError("hueco de mas de 250 ms entre dos muestras");
+    } else if (c.crc_bad != antes.crc_bad) {
+        anotarError("CRC malo");
+    } else if (st != striker::Status::Ok && s_hay_ok && ahoraMs() - s_ultimo_ok_ms >= kSinDatosMs) {
+        const char* texto = s_muda ? "sin datos (imu muda)" : "sin datos";
+        if (std::strcmp(s_t.ultimo_error ? s_t.ultimo_error : "", texto) != 0) {
+            anotarError(texto);
+        }
+    } else if (st != striker::Status::Ok && !s_hay_ok && c.requests != antes.requests) {
+        anotarError(s_muda ? "sin datos (imu muda)" : "sin datos: se le piden muestras");
+    }
+
+    s_t.cnt = c;
+    med_registrar(&g_med_imu_cpu, r.cpu_cycles);
     publicar();
 }
 
@@ -214,7 +215,7 @@ extern "C" std::uint32_t imu_edad_ms(void)
 
 extern "C" bool imu_al_dia(void)
 {
-    return imu_edad_ms() <= kEdadMaxMs;
+    return imu_edad_ms() <= IMU_EDAD_MAX_MS;
 }
 
 extern "C" void imu_simular_muda(bool muda)
@@ -249,27 +250,39 @@ extern "C" void imu_estado(imu_estado_t* e)
     e->tx = kRobotElegido.imu_uart.tx;
     e->rx = kRobotElegido.imu_uart.rx;
     e->baudios = kBaudios;
-    e->periodo_ms = kPeriodoMs;
-    e->espera_ms = kEsperaUs / 1000;
-    e->hay_respuesta = p.hay_respuesta;
+    e->periodo_ms = IMU_PERIODO_MS;
+    e->hay_muestra = p.hay_muestra;
     e->primera_ms = p.primera_ms;
     e->edad_ms = imu_edad_ms();
     e->rumbo_gr = p.rumbo_gr;
+    e->giro_gr_s = p.giro_gr_s;
+    e->sesgo_gr_s = p.sesgo_gr_s;
+    e->sesgo_ok = p.sesgo_ok;
+    e->quieto = p.quieto;
     e->alabeo_gr = p.alabeo_gr;
     e->cabeceo_gr = p.cabeceo_gr;
-    e->giro_gr_s = p.giro_gr_s;
+    for (int i = 0; i < 3; i++) {
+        e->acel_g[i] = p.acel_g[i];
+    }
+    e->mag_modulo = p.mag_modulo;
     e->marca_us = p.marca_us;
-    e->qos = p.qos;
     e->de_id = p.de_id;
-    e->pedidos = p.pedidos;
-    e->respuestas = p.respuestas;
-    e->sin_respuesta = p.sin_respuesta;
-    e->incompletas = p.incompletas;
-    e->crc_malo = p.crc_malo;
-    e->otras = p.otras;
-    e->corridas = p.corridas;
-    e->repetidas = p.repetidas;
-    e->mudas = p.mudas;
+    e->hay_estado = p.hay_estado;
+    e->temperatura_c = p.temperatura_c;
+    e->frecuencia_hz = p.frecuencia_hz;
+    e->ciclos = p.cnt.reads;
+    e->bytes = p.cnt.bytes;
+    e->crudas = p.cnt.raw;
+    e->estados = p.cnt.status;
+    e->rpy = p.cnt.rpy;
+    e->otras = p.cnt.other;
+    e->crc_malo = p.cnt.crc_bad;
+    e->descartados = p.cnt.discarded;
+    e->repetidas = p.cnt.repeated;
+    e->huecos = p.cnt.gaps;
+    e->reinicios = p.cnt.restarts;
+    e->pedidos = p.cnt.requests;
+    e->mudas = p.cnt.muted_reads;
     e->ultimo_error = p.ultimo_error ? p.ultimo_error : "";
     e->ultimo_error_ms = p.ultimo_error_ms;
 }

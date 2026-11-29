@@ -79,6 +79,15 @@ Status UartPort::open(const UartPortConfig& cfg) noexcept
     return Status::Ok;
 }
 
+std::size_t UartPort::readAvailable(std::uint8_t* buf, std::size_t n) noexcept
+{
+    if (!ready_ || n == 0) {
+        return 0;
+    }
+    int r = uart_read_bytes(static_cast<uart_port_t>(port_), buf, n, 0);  // 0 ticks: no espera
+    return (r > 0) ? static_cast<std::size_t>(r) : 0;
+}
+
 void UartPort::flushInput() noexcept
 {
     if (ready_) {

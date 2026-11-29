@@ -39,7 +39,7 @@ uint16_t tm151_crc16(const uint8_t *datos, size_t n)
     return crc;
 }
 
-size_t tm151_armar_pedido_rpy(uint8_t buf[TM151_LARGO_PEDIDO])
+size_t tm151_armar_pedido(uint8_t buf[TM151_LARGO_PEDIDO], uint8_t cmd)
 {
     /* Encabezado de Ep_Request: cmd = pedido, qos = 0, del host al broadcast. */
     const uint32_t encabezado = TM151_CMD_PEDIDO | (TM151_ID_HOST << 10) | (TM151_ID_BROADCAST << 21);
@@ -47,14 +47,108 @@ size_t tm151_armar_pedido_rpy(uint8_t buf[TM151_LARGO_PEDIDO])
     buf[1] = TM151_CABECERA_2;
     buf[2] = 8; /* sizeof(Ep_Request) */
     escribir_le32(&buf[3], encabezado);
-    buf[7] = TM151_CMD_RPY; /* cmdRequest */
-    buf[8] = 0;             /* reserved[3] */
+    buf[7] = (uint8_t)(cmd & 0x7Fu); /* cmdRequest */
+    buf[8] = 0;                      /* reserved[3] */
     buf[9] = 0;
     buf[10] = 0;
     uint16_t crc = tm151_crc16(&buf[2], 9); /* largo + carga */
     buf[11] = (uint8_t)crc;
     buf[12] = (uint8_t)(crc >> 8);
     return TM151_LARGO_PEDIDO;
+}
+
+size_t tm151_armar_pedido_rpy(uint8_t buf[TM151_LARGO_PEDIDO])
+{
+    return tm151_armar_pedido(buf, TM151_CMD_RPY);
+}
+
+void tm151_lector_iniciar(tm151_lector_t *l)
+{
+    memset(l, 0, sizeof(*l));
+}
+
+/* Quita los k primeros bytes guardados. */
+static void lector_descartar(tm151_lector_t *l, uint8_t k)
+{
+    memmove(l->buf, l->buf + k, (size_t)(l->n - k));
+    l->n = (uint8_t)(l->n - k);
+    l->descartados += k;
+}
+
+bool tm151_lector_byte(tm151_lector_t *l, uint8_t b, tm151_trama_t *t)
+{
+    if (l->n >= sizeof(l->buf)) { /* no pasa: una trama completa se resuelve antes */
+        lector_descartar(l, 1);
+    }
+    l->buf[l->n++] = b;
+    while (l->n > 0) {
+        if (l->buf[0] != TM151_CABECERA_1) {
+            lector_descartar(l, 1);
+            continue;
+        }
+        if (l->n < 2) {
+            return false;
+        }
+        if (l->buf[1] != TM151_CABECERA_2) {
+            lector_descartar(l, 1);
+            continue;
+        }
+        if (l->n < 3) {
+            return false;
+        }
+        const uint8_t largo = l->buf[2];
+        if (largo == 0 || largo > TM151_CARGA_MAX) {
+            lector_descartar(l, 1); /* no era una cabecera */
+            continue;
+        }
+        const size_t total = 3u + largo + 2u;
+        if (l->n < total) {
+            return false;
+        }
+        const uint16_t recibido = (uint16_t)(l->buf[3 + largo] | (l->buf[4 + largo] << 8));
+        if (tm151_crc16(&l->buf[2], (size_t)largo + 1u) != recibido) {
+            l->crc_malo++;
+            lector_descartar(l, 1); /* puede empezar otra trama dentro de esta */
+            continue;
+        }
+        const uint32_t encabezado = leer_le32(&l->buf[3]);
+        t->cmd = (uint8_t)(encabezado & 0x7Fu);
+        t->de_id = (uint16_t)((encabezado >> 10) & 0x7FFu);
+        t->carga = &l->buf[3];
+        t->largo = largo;
+        l->tramas++;
+        l->n = 0; /* la trama sigue en buf hasta el proximo byte */
+        return true;
+    }
+    return false;
+}
+
+bool tm151_leer_crudo(const tm151_trama_t *t, tm151_crudo_t *c)
+{
+    if (t->cmd != TM151_CMD_CRUDO || t->largo != TM151_CARGA_CRUDO) {
+        return false;
+    }
+    const uint8_t *p = t->carga;
+    c->marca_us = leer_le32(p + 4);
+    for (int i = 0; i < 3; i++) {
+        c->giro_rad_s[i] = leer_float_le(p + 8 + 4 * i);
+        c->acel_g[i] = leer_float_le(p + 20 + 4 * i);
+        c->mag[i] = leer_float_le(p + 32 + 4 * i);
+    }
+    return true;
+}
+
+bool tm151_leer_estado(const tm151_trama_t *t, tm151_estado_t *e)
+{
+    if (t->cmd != TM151_CMD_ESTADO || t->largo != TM151_CARGA_ESTADO) {
+        return false;
+    }
+    const uint8_t *p = t->carga;
+    e->marca_us = leer_le32(p + 4);
+    e->temperatura_c = leer_float_le(p + 8);
+    e->frecuencia_hz = (uint16_t)(p[12] | (p[13] << 8));
+    e->estado = (uint16_t)(p[14] | (p[15] << 8));
+    return true;
 }
 
 static void decodificar(const uint8_t *carga, tm151_rpy_t *rpy)

@@ -17,3 +17,7 @@ banderas=(-std=c++17 -Wall -Wextra -Wshadow -Wconversion -Werror -O1 -g -fno-exc
 c++ "${banderas[@]}" -I"$core" -I"$dom/include" "$aqui/prueba_encoder_velocity.cpp" \
     "$dom/src/encoder_velocity.cpp" -o "$tmp/prueba_encoder_velocity"
 "$tmp/prueba_encoder_velocity"
+
+c++ "${banderas[@]}" -I"$core" -I"$dom/include" "$aqui/prueba_gyro_heading.cpp" \
+    "$dom/src/gyro_heading.cpp" -o "$tmp/prueba_gyro_heading"
+"$tmp/prueba_gyro_heading"

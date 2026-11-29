@@ -64,11 +64,10 @@ extern medidor_t g_med_periodo;
 extern medidor_t g_med_duracion;
 extern medidor_t g_med_cap_periodo;
 extern medidor_t g_med_cap_ancho;
-/* Medidores de T_imu (P4c; los escribe T_imu en imu.cpp). Casillas anchas:
- * la respuesta de la IMU tarda milisegundos. */
+/* Medidores de T_imu (P4c; los escribe T_imu en imu.cpp). */
 extern medidor_t g_med_imu_inicio; /* de la liberacion de T_imu al inicio de su trabajo */
-extern medidor_t g_med_imu_resp;   /* del pedido a la respuesta completa (solo las validas) */
-extern medidor_t g_med_imu_cpu;    /* CPU de cada transaccion, sin la espera */
+extern medidor_t g_med_imu_dt;     /* entre dos muestras crudas de la TM151 (su reloj) */
+extern medidor_t g_med_imu_cpu;    /* CPU de cada ciclo de T_imu: leer, decodificar e integrar */
 
 /* Contadores de T_ctrl desde el arranque. */
 extern volatile uint32_t g_activaciones;

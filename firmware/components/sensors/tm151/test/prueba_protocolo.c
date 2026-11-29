@@ -340,6 +340,240 @@ static void prueba_otras_tramas(void)
     REVISAR(completas == 1 && f.timeStamp == 7u, "mala + buena: el fabricante leyo %d", completas);
 }
 
+/* ------------------------------------------------ flujo continuo (lector) */
+
+static void prueba_pedido_crudo(void)
+{
+    char *tx = NULL;
+    int ntx = 0;
+    int r = EasyProfile_C_Interface_TX_Request(EP_ID_BROADCAST_, EP_CMD_Raw_GYRO_ACC_MAG_, &tx, &ntx);
+    uint8_t mio[TM151_LARGO_PEDIDO];
+    size_t n = tm151_armar_pedido(mio, TM151_CMD_CRUDO);
+    REVISAR(r == EP_SUCC_ && ntx == (int)n && memcmp(tx, mio, n) == 0, "pedido de datos crudos distinto");
+}
+
+/* Trama cruda armada con la biblioteca del fabricante. */
+static int armar_crudo(const Ep_Raw_GyroAccMag *m, uint8_t *out)
+{
+    char *paquete = NULL;
+    int largo = 0;
+    if (EasyProtocol_CreateOutputPackage((char *)m, (int)sizeof(*m), &paquete, &largo) != EP_SUCC_) {
+        return -1;
+    }
+    memcpy(out, paquete, (size_t)largo);
+    return largo;
+}
+
+static int armar_estado(const Ep_Status *s, uint8_t *out)
+{
+    char *paquete = NULL;
+    int largo = 0;
+    if (EasyProtocol_CreateOutputPackage((char *)s, (int)sizeof(*s), &paquete, &largo) != EP_SUCC_) {
+        return -1;
+    }
+    memcpy(out, paquete, (size_t)largo);
+    return largo;
+}
+
+static float float_azar(void)
+{
+    uint32_t u;
+    do {
+        u = azar();
+    } while (((u >> 23) & 0xFFu) == 0xFFu); /* sin NaN ni infinitos: se comparan bits */
+    return float_de_bits(u);
+}
+
+/* Lo que se metio en el flujo, en orden, para comparar con lo que entrega el lector. */
+typedef struct {
+    uint8_t cmd;
+    Ep_Raw_GyroAccMag crudo;
+    Ep_Status estado;
+} esperado_t;
+
+static void prueba_flujo(void)
+{
+    enum { TRAMAS = 4000 };
+    static uint8_t flujo[TRAMAS * 60];
+    static esperado_t esperado[TRAMAS];
+    size_t n = 0;
+    int ne = 0, malas = 0;
+    for (int k = 0; k < TRAMAS; k++) {
+        /* Basura entre tramas, a veces (sin AA, para no armar cabeceras de mentira). */
+        int basura = (azar() % 8 == 0) ? (int)(azar() % 6) : 0;
+        for (int i = 0; i < basura; i++) {
+            uint8_t b = (uint8_t)azar();
+            flujo[n++] = (b == 0xAA) ? 0x00 : b;
+        }
+        uint8_t t[96];
+        int nt;
+        esperado_t e;
+        memset(&e, 0, sizeof(e));
+        uint32_t tipo = azar() % 10;
+        if (tipo < 5) {
+            e.cmd = TM151_CMD_CRUDO;
+            e.crudo.header.cmd = EP_CMD_Raw_GYRO_ACC_MAG_;
+            e.crudo.header.fromId = 280;
+            e.crudo.timeStamp = azar();
+            for (int i = 0; i < 3; i++) {
+                e.crudo.gyro[i] = float_azar();
+                e.crudo.acc[i] = float_azar();
+                e.crudo.mag[i] = float_azar();
+            }
+            nt = armar_crudo(&e.crudo, t);
+        } else if (tipo < 9) {
+            e.cmd = TM151_CMD_ESTADO;
+            e.estado.header.cmd = EP_CMD_STATUS_;
+            e.estado.header.fromId = 280;
+            e.estado.timeStamp = azar();
+            e.estado.temperature = float_azar();
+            e.estado.updateRate = (uint16)azar();
+            e.estado.sysState.all_Bits = (uint16)azar();
+            nt = armar_estado(&e.estado, t);
+        } else {
+            e.cmd = TM151_CMD_RPY;
+            nt = armar_rpy(azar(), 1.0f, 2.0f, 3.0f, 280, 0, 0, t);
+        }
+        if (nt < 0) {
+            REVISAR(false, "no se pudo armar la trama %d", k);
+            return;
+        }
+        if (azar() % 25 == 0) {
+            t[3 + azar() % (unsigned)(nt - 5)] ^= (uint8_t)(1u << (azar() % 8)); /* un bit cambiado: no se entrega */
+            malas++;
+        } else {
+            esperado[ne++] = e;
+        }
+        memcpy(&flujo[n], t, (size_t)nt);
+        n += (size_t)nt;
+    }
+
+    tm151_lector_t l;
+    tm151_lector_iniciar(&l);
+    int recibidas = 0, distintas = 0;
+    for (size_t i = 0; i < n; i++) {
+        tm151_trama_t t;
+        if (!tm151_lector_byte(&l, flujo[i], &t)) {
+            continue;
+        }
+        if (recibidas >= ne) {
+            recibidas++;
+            continue;
+        }
+        const esperado_t *e = &esperado[recibidas++];
+        bool igual = (t.cmd == e->cmd);
+        if (igual && t.cmd == TM151_CMD_CRUDO) {
+            tm151_crudo_t c;
+            igual = tm151_leer_crudo(&t, &c) && c.marca_us == e->crudo.timeStamp && t.de_id == 280;
+            for (int k = 0; igual && k < 3; k++) {
+                igual = mismos_bits(c.giro_rad_s[k], e->crudo.gyro[k]) && mismos_bits(c.acel_g[k], e->crudo.acc[k]) &&
+                        mismos_bits(c.mag[k], e->crudo.mag[k]);
+            }
+        } else if (igual && t.cmd == TM151_CMD_ESTADO) {
+            tm151_estado_t s;
+            igual = tm151_leer_estado(&t, &s) && s.marca_us == e->estado.timeStamp &&
+                    mismos_bits(s.temperatura_c, e->estado.temperature) && s.frecuencia_hz == e->estado.updateRate &&
+                    s.estado == e->estado.sysState.all_Bits;
+        }
+        if (!igual) {
+            distintas++;
+        }
+    }
+    REVISAR(recibidas == ne, "flujo: el lector entrego %d tramas y se esperaban %d", recibidas, ne);
+    REVISAR(distintas == 0, "flujo: %d tramas decodificadas distinto", distintas);
+    REVISAR(l.crc_malo >= (uint32_t)malas, "flujo: %lu CRC malos y se metieron %d tramas malas",
+            (unsigned long)l.crc_malo, malas);
+    printf("Flujo de %zu B: %d tramas buenas entregadas igual, %d malas descartadas (CRC malo %lu)\n", n, ne, malas,
+           (unsigned long)l.crc_malo);
+
+    /* El lector del fabricante, byte a byte, entrega las mismas tramas crudas. */
+    int crudas_fab = 0, crudas_esp = 0, iguales_fab = 0;
+    for (int k = 0; k < ne; k++) {
+        crudas_esp += (esperado[k].cmd == TM151_CMD_CRUDO);
+    }
+    int idx = 0;
+    for (size_t i = 0; i < n; i++) {
+        Ep_Header h;
+        char c = (char)flujo[i];
+        if (EasyProfile_C_Interface_RX(&c, 1, &h) == EP_SUCC_ && h.cmd == EP_CMD_Raw_GYRO_ACC_MAG_) {
+            crudas_fab++;
+            while (idx < ne && esperado[idx].cmd != TM151_CMD_CRUDO) {
+                idx++;
+            }
+            if (idx < ne && ep_Raw_GyroAccMag.timeStamp == esperado[idx].crudo.timeStamp &&
+                mismos_bits(ep_Raw_GyroAccMag.gyro[2], esperado[idx].crudo.gyro[2])) {
+                iguales_fab++;
+            }
+            idx++;
+        }
+    }
+    REVISAR(crudas_fab == crudas_esp && iguales_fab == crudas_esp, "fabricante: %d crudas (%d iguales) de %d",
+            crudas_fab, iguales_fab, crudas_esp);
+}
+
+static void prueba_lector_bordes(void)
+{
+    tm151_lector_t l;
+    tm151_trama_t t;
+    /* Largo 0 y largo de mas: no son cabeceras. */
+    const uint8_t raros[] = {0xAA, 0x55, 0x00, 0xAA, 0x55, (uint8_t)(TM151_CARGA_MAX + 1)};
+    tm151_lector_iniciar(&l);
+    bool alguna = false;
+    for (size_t i = 0; i < sizeof(raros); i++) {
+        alguna |= tm151_lector_byte(&l, raros[i], &t);
+    }
+    REVISAR(!alguna && l.n == 0, "largos raros: alguna %d, guardados %u", alguna, l.n);
+
+    /* Una trama buena que empieza dentro de una mala (cabecera de mentira con
+       largo 60): el lector la encuentra al volver a buscar. */
+    uint8_t buena[64];
+    Ep_Raw_GyroAccMag m;
+    memset(&m, 0, sizeof(m));
+    m.header.cmd = EP_CMD_Raw_GYRO_ACC_MAG_;
+    m.timeStamp = 4242u;
+    m.gyro[2] = 0.5f;
+    int nb = armar_crudo(&m, buena);
+    uint8_t flujo[160];
+    size_t n = 0;
+    flujo[n++] = 0xAA;
+    flujo[n++] = 0x55;
+    flujo[n++] = 60;
+    flujo[n++] = 0x01;
+    memcpy(&flujo[n], buena, (size_t)nb);
+    n += (size_t)nb;
+    for (int i = 0; i < 20; i++) {
+        flujo[n++] = 0x00; /* relleno para completar la de mentira */
+    }
+    tm151_lector_iniciar(&l);
+    int entregadas = 0;
+    uint32_t marca = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (tm151_lector_byte(&l, flujo[i], &t)) {
+            tm151_crudo_t c;
+            if (tm151_leer_crudo(&t, &c)) {
+                entregadas++;
+                marca = c.marca_us;
+            }
+        }
+    }
+    REVISAR(entregadas == 1 && marca == 4242u, "trama dentro de una mala: %d entregadas, marca %lu", entregadas,
+            (unsigned long)marca);
+
+    /* Una RPY no se lee como cruda ni como estado. */
+    uint8_t r[32];
+    int nr = armar_rpy(9u, 1.0f, 2.0f, 3.0f, 280, 0, 0, r);
+    tm151_lector_iniciar(&l);
+    bool rpy = false;
+    tm151_crudo_t c;
+    tm151_estado_t s;
+    for (int i = 0; i < nr; i++) {
+        if (tm151_lector_byte(&l, r[i], &t)) {
+            rpy = (t.cmd == TM151_CMD_RPY) && !tm151_leer_crudo(&t, &c) && !tm151_leer_estado(&t, &s);
+        }
+    }
+    REVISAR(rpy, "RPY: no se reconocio o se leyo como otro dato");
+}
+
 int main(void)
 {
     EasyProfile_C_Interface_Init();
@@ -350,6 +584,10 @@ int main(void)
     prueba_cortadas();
     prueba_bit_cambiado();
     prueba_otras_tramas();
+    fabricante_reiniciar();
+    prueba_pedido_crudo();
+    prueba_flujo();
+    prueba_lector_bordes();
     if (s_fallas) {
         printf("tm151_protocolo: %d de %d revisiones FALLARON\n", s_fallas, s_revisiones);
         return 1;

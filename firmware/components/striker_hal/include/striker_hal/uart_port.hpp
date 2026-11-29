@@ -1,8 +1,9 @@
 // striker_hal: puerto UART de un sensor (capa 1).
 //
 // Envuelve el driver de UART de ESP-IDF para un sensor que responde a
-// solicitudes (la TM151 de Striker 1). Un solo dueño: lo usa una sola tarea
-// (T_imu), así que no lleva mutex (Entrega 1, sección 3.5.1).
+// solicitudes o que envía datos por su cuenta (la TM151 de Striker 1 hace
+// las dos cosas). Un solo dueño: lo usa una sola tarea (T_imu), así que no
+// lleva mutex (Entrega 1, sección 3.5.1).
 //
 // Dónde corre la interrupción: ESP-IDF la instala en el núcleo que llama a
 // open(). Striker v3 lo llama desde app_main (Core 0): así la interrupción de
@@ -58,6 +59,10 @@ public:
     /// Lee hasta n bytes y vuelve apenas los tiene, o al llegar deadline_us
     /// (µs de esp_timer). Devuelve cuántos leyó. Bloquea a quien llama.
     std::size_t readUntil(std::uint8_t* buf, std::size_t n, TimeUs deadline_us) noexcept;
+
+    /// Lee hasta n bytes de los que ya llegaron, sin esperar. Devuelve cuántos
+    /// leyó (0 si no había). Para un sensor que envía datos por su cuenta.
+    std::size_t readAvailable(std::uint8_t* buf, std::size_t n) noexcept;
 
     bool ready() const noexcept { return ready_; }
     int port() const noexcept { return port_; }

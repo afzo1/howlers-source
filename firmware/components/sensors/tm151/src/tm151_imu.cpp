@@ -2,7 +2,6 @@
 #include "tm151_imu.hpp"
 
 #include <cmath>
-#include <cstring>
 
 #include "esp_cpu.h"
 #include "esp_timer.h"
@@ -11,21 +10,20 @@ namespace striker {
 
 namespace {
 
-constexpr float kPi = 3.14159265358979f;
-constexpr float kDosPi = 6.28318530718f;
-constexpr float kRadPorGrado = kPi / 180.0f;
-// Silencio, en tiempos de un byte, tras el que la UART entrega lo que tenga.
+constexpr float kGradosPorRad = 57.2957795f;
+constexpr float kG = 9.80665f;           // m/s² por g
+constexpr float kFiltroAcel = 0.1f;      // primer orden: ~0,1 s a 90 muestras por segundo
+constexpr int kBloquesPorLectura = 8;    // 8 × 128 B: lo que cabe en el buffer del driver
+// La interrupción de la UART entrega los bytes cada 32 o tras 3 bytes de
+// silencio (entre una trama y otra): llegan al buffer con menos de 1 ms de atraso.
+constexpr std::uint8_t kUmbralFifo = 32;
 constexpr std::uint8_t kSilencioBytes = 3;
-// Hueco máximo entre dos respuestas para calcular la velocidad de giro.
-constexpr std::uint32_t kHuecoMaxUs = 100000;
+constexpr std::uint16_t kBufferDriver = 1024;  // ~150 ms del flujo de la TM151 (6,8 kB/s)
 
-float normalizarPi(float a)
+std::uint16_t sumarSat16(std::uint16_t a, std::size_t b)
 {
-    a = std::fmod(a + kPi, kDosPi);
-    if (a < 0.0f) {
-        a += kDosPi;
-    }
-    return a - kPi;  // [-pi, pi)
+    std::size_t s = a + b;
+    return static_cast<std::uint16_t>(s > 0xFFFFu ? 0xFFFFu : s);
 }
 
 }  // namespace
@@ -40,122 +38,138 @@ Status Tm151Imu::init() noexcept
     u.tx_gpio = cfg_.tx_gpio;
     u.rx_gpio = cfg_.rx_gpio;
     u.baud = cfg_.baud;
-    u.rx_buffer_bytes = 256;
-    u.rx_full_threshold = TM151_LARGO_RPY;  // la interrupción llega con la respuesta entera
+    u.rx_buffer_bytes = kBufferDriver;
+    u.rx_full_threshold = kUmbralFifo;
     u.rx_timeout_symbols = kSilencioBytes;
     Status s = uart_.open(u);
     if (s != Status::Ok) {
         return s;
     }
-    tm151_armar_pedido_rpy(request_);
+    tm151_armar_pedido(request_, TM151_CMD_CRUDO);
+    tm151_lector_iniciar(&reader_);
     ready_ = true;
     return Status::Ok;
 }
 
+void Tm151Imu::handleRaw(const tm151_crudo_t& c, TimeUs now, Tm151Read& r) noexcept
+{
+    if (have_raw_ && c.marca_us == prev_stamp_us_) {
+        cnt_.repeated++;  // la respuesta a un pedido repite la última muestra
+        return;
+    }
+    float dt_s = 0.0f;  // primera muestra o hueco: GyroHeading no integra
+    if (have_raw_) {
+        const std::uint32_t dt_us = c.marca_us - prev_stamp_us_;  // el reloj de la IMU da la vuelta cada ~71 min
+        if (dt_us > 0x80000000u) {
+            cnt_.restarts++;  // volvió atrás: la TM151 arrancó de nuevo
+        } else if (dt_us > cfg_.max_gap_us) {
+            cnt_.gaps++;
+        } else {
+            dt_s = static_cast<float>(dt_us) * 1e-6f;
+            if (r.n_dt < Tm151Read::kMaxDt) {
+                r.dt_us[r.n_dt++] = dt_us;
+            }
+        }
+    }
+    heading_.update(c.giro_rad_s[2], dt_s);
+
+    bool acel_ok = true;
+    for (float a : c.acel_g) {
+        acel_ok = acel_ok && std::isfinite(a);
+    }
+    if (acel_ok) {
+        for (int i = 0; i < 3; i++) {
+            acc_f_[i] = have_raw_ ? acc_f_[i] + kFiltroAcel * (c.acel_g[i] - acc_f_[i]) : c.acel_g[i];
+        }
+        roll_deg_ = std::atan2(acc_f_[1], acc_f_[2]) * kGradosPorRad;
+        pitch_deg_ = std::atan2(-acc_f_[0], std::sqrt(acc_f_[1] * acc_f_[1] + acc_f_[2] * acc_f_[2])) * kGradosPorRad;
+    }
+
+    prev_stamp_us_ = c.marca_us;
+    have_raw_ = true;
+    raw_ = c;
+    last_raw_host_us_ = now;
+    cnt_.raw++;
+    if (r.raw < 0xFFu) {
+        r.raw++;
+    }
+}
+
 Status Tm151Imu::read(ImuSample& out) noexcept
 {
-    Tm151Transaction t{};
+    Tm151Read r{};
     if (!ready_) {
-        t.status = Status::NotReady;
-        last_ = t;
-        return t.status;
+        r.status = Status::NotReady;
+        last_ = r;
+        return r.status;
     }
-    std::uint32_t c0 = esp_cpu_get_cycle_count();
-    uart_.flushInput();
-    t.request_sent = !mute_.load();
-    t.t_request_us = esp_timer_get_time();
-    if (t.request_sent && uart_.write(request_, sizeof(request_)) != Status::Ok) {
-        t.status = Status::BusError;
-        t.t_end_us = esp_timer_get_time();
-        t.cpu_cycles = esp_cpu_get_cycle_count() - c0;
-        last_ = t;
-        return t.status;
+    const std::uint32_t c0 = esp_cpu_get_cycle_count();
+    cnt_.reads++;
+    const bool muda = mute_.load();
+    if (muda) {
+        cnt_.muted_reads++;
     }
-    std::uint32_t cpu = esp_cpu_get_cycle_count() - c0;
-    const TimeUs plazo = t.t_request_us + static_cast<TimeUs>(cfg_.response_timeout_us);
 
-    // Lee hasta tener una respuesta de angulos o hasta el plazo. La TM151
-    // puede enviar tambien tramas por su cuenta: las que no son de angulos se
-    // descartan y se sigue leyendo.
-    std::size_t n = uart_.readUntil(rx_, TM151_LARGO_RPY, plazo);
-    t.t_end_us = esp_timer_get_time();
-    std::uint32_t c1 = esp_cpu_get_cycle_count();
-    std::size_t total = n;
-    std::size_t inicio = 0;
-    std::size_t faltan = 0;
-    tm151_rpy_t rpy{};
-    tm151_resultado_t r = tm151_buscar_rpy(rx_, n, &rpy, &inicio, &faltan);
-    tm151_resultado_t malo = TM151_OK;  // primera trama completa que no sirvio
-    while (r != TM151_OK && n > 0) {
-        std::size_t pedir;
-        if (r == TM151_INCOMPLETA) {
-            std::size_t parcial = n - inicio;  // se guarda el principio de la trama
-            std::memmove(rx_, rx_ + inicio, parcial);
-            n = parcial;
-            pedir = faltan;
-        } else {
-            if ((r == TM151_CRC_MALO || r == TM151_OTRA_TRAMA) && malo == TM151_OK) {
-                malo = r;
+    for (int k = 0; k < kBloquesPorLectura; k++) {
+        const std::size_t n = uart_.readAvailable(rx_, sizeof(rx_));
+        if (n == 0) {
+            break;
+        }
+        r.bytes = sumarSat16(r.bytes, n);
+        cnt_.bytes += static_cast<std::uint32_t>(n);
+        if (muda) {
+            continue;  // prueba: como si la IMU no enviara nada
+        }
+        for (std::size_t i = 0; i < n; i++) {
+            tm151_trama_t t;
+            if (!tm151_lector_byte(&reader_, rx_[i], &t)) {
+                continue;
             }
-            const bool aa = (rx_[n - 1] == TM151_CABECERA_1);  // puede empezar una trama
-            n = aa ? 1 : 0;
-            rx_[0] = TM151_CABECERA_1;
-            pedir = TM151_LARGO_RPY - n;
-        }
-        if (n + pedir > sizeof(rx_)) {
-            pedir = sizeof(rx_) - n;
-        }
-        cpu += esp_cpu_get_cycle_count() - c1;
-        std::size_t m = uart_.readUntil(rx_ + n, pedir, plazo);
-        t.t_end_us = esp_timer_get_time();
-        c1 = esp_cpu_get_cycle_count();
-        t.resynced = true;
-        if (m == 0) {
-            break;  // vencio el plazo
-        }
-        n += m;
-        total += m;
-        r = tm151_buscar_rpy(rx_, n, &rpy, &inicio, &faltan);
-    }
-    if (r != TM151_OK && r != TM151_INCOMPLETA && malo != TM151_OK) {
-        r = malo;  // para el diagnostico: lo que llego en lugar de los angulos
-    }
-
-    t.bytes = static_cast<std::uint8_t>(total > 255 ? 255 : total);
-    t.frame = r;
-    if (r == TM151_OK && std::isfinite(rpy.rumbo_gr)) {
-        t.status = Status::Ok;
-        t.rpy = rpy;
-        const float yaw = normalizarPi(rpy.rumbo_gr * kRadPorGrado);
-        if (have_prev_) {
-            const std::uint32_t dt_us = rpy.marca_us - prev_stamp_us_;  // el reloj de la IMU da la vuelta
-            if (dt_us == 0) {
-                t.repeated = true;  // la IMU todavía no tenía un dato nuevo
-            } else if (dt_us <= kHuecoMaxUs) {
-                yaw_rate_rad_s_ = normalizarPi(yaw - prev_yaw_rad_) * 1e6f / static_cast<float>(dt_us);
+            id_ = t.de_id;
+            tm151_crudo_t c;
+            tm151_estado_t s;
+            if (tm151_leer_crudo(&t, &c)) {
+                handleRaw(c, esp_timer_get_time(), r);
+            } else if (tm151_leer_estado(&t, &s)) {
+                status_ = s;
+                have_status_ = true;
+                cnt_.status++;
+            } else if (t.cmd == TM151_CMD_RPY) {
+                cnt_.rpy++;
             } else {
-                yaw_rate_rad_s_ = 0.0f;  // hueco largo: no se sabe
+                cnt_.other++;
             }
         }
-        if (!t.repeated) {
-            prev_stamp_us_ = rpy.marca_us;
-            prev_yaw_rad_ = yaw;
-            have_prev_ = true;
-        }
-        out.yaw_rad = yaw;
-        out.yaw_rate_rad_s = yaw_rate_rad_s_;
-        out.ax_m_s2 = 0.0f;  // la respuesta de ángulos no las trae
-        out.ay_m_s2 = 0.0f;
-        out.calibration = 3;  // la TM151 no lo informa en esta respuesta
-        out.t_us = t.t_end_us;
-    } else if (total == 0 || r == TM151_INCOMPLETA) {
-        t.status = Status::Timeout;
-    } else {
-        t.status = Status::BusError;  // CRC malo, otra trama, bytes sin cabecera o ángulo no finito
     }
-    t.cpu_cycles = cpu + (esp_cpu_get_cycle_count() - c1);
-    last_ = t;
-    return t.status;
+    cnt_.crc_bad = reader_.crc_malo;
+    cnt_.discarded = reader_.descartados;
+
+    // Sin flujo de muestras crudas, se piden: una por llamada, a lo sumo cada request_after_us.
+    const TimeUs now = esp_timer_get_time();
+    if (!muda && now - last_raw_host_us_ > static_cast<TimeUs>(cfg_.request_after_us) &&
+        now - last_request_us_ >= static_cast<TimeUs>(cfg_.request_after_us)) {
+        if (uart_.write(request_, sizeof(request_)) == Status::Ok) {
+            cnt_.requests++;
+            r.request_sent = true;
+        }
+        last_request_us_ = now;
+    }
+
+    if (r.raw > 0) {
+        const GyroHeading::State& h = heading_.state();
+        out.yaw_rad = h.yaw_rad;
+        out.yaw_rate_rad_s = h.rate_rad_s;
+        out.ax_m_s2 = acc_f_[0] * kG;  // con el robot horizontal, la gravedad queda en z
+        out.ay_m_s2 = acc_f_[1] * kG;
+        out.calibration = h.bias_ok ? 3 : 0;  // 3 cuando ya se midió el sesgo del giroscopio
+        out.t_us = last_raw_host_us_;
+        r.status = Status::Ok;
+    } else {
+        r.status = Status::Timeout;
+    }
+    r.cpu_cycles = esp_cpu_get_cycle_count() - c0;
+    last_ = r;
+    return r.status;
 }
 
 }  // namespace striker

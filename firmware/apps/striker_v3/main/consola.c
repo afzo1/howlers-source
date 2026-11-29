@@ -46,7 +46,7 @@
 
 static medidor_t *const MEDIDORES[] = {
     &g_med_lat_isr,    &g_med_activacion, &g_med_periodo,  &g_med_duracion, &g_med_cap_periodo,
-    &g_med_cap_ancho,  &g_med_imu_inicio, &g_med_imu_resp, &g_med_imu_cpu,
+    &g_med_cap_ancho,  &g_med_imu_inicio, &g_med_imu_dt, &g_med_imu_cpu,
 };
 #define NUM_MEDIDORES ((int)(sizeof(MEDIDORES) / sizeof(MEDIDORES[0])))
 
@@ -269,14 +269,15 @@ static void imprimir_imu_corto(void)
         printf("  imu: sin robot (no se toca la UART)\n");
     } else if (!e.inicio_ok) {
         printf("  imu: la UART NO abrio (%s)\n", imu_error());
-    } else if (!e.hay_respuesta) {
-        printf("  imu: TM151 SIN RESPUESTA desde el arranque (%lu pedidos)%s\n", (unsigned long)e.pedidos,
+    } else if (!e.hay_muestra) {
+        printf("  imu: TM151 SIN DATOS desde el arranque (%lu pedidos)%s\n", (unsigned long)e.pedidos,
                e.muda ? "; simulada muda" : "");
     } else if (imu_al_dia()) {
-        printf("  imu: TM151 al dia (respuesta de hace %lu ms), rumbo %+.1f grados%s\n", (unsigned long)e.edad_ms,
-               (double)e.rumbo_gr, e.muda ? "; simulada muda" : "");
+        printf("  imu: TM151 al dia (muestra de hace %lu ms), rumbo %+.1f grados, sesgo del giroscopio %s%s\n",
+               (unsigned long)e.edad_ms, (double)e.rumbo_gr, e.sesgo_ok ? "medido" : "SIN MEDIR",
+               e.muda ? "; simulada muda" : "");
     } else {
-        printf("  imu: TM151 SIN RESPUESTA hace %lu ms (%s)%s\n", (unsigned long)e.edad_ms,
+        printf("  imu: TM151 SIN DATOS hace %lu ms (%s)%s\n", (unsigned long)e.edad_ms,
                e.ultimo_error[0] ? e.ultimo_error : "sin error", e.muda ? "; simulada muda" : "");
     }
 }
@@ -1052,10 +1053,11 @@ static int cmd_prueba_vigilancia(int argc, char **argv)
 static void imprimir_imu_contadores(const imu_estado_t *a, const imu_estado_t *b)
 {
 #define DIF(campo) ((unsigned long)(b->campo - (a ? a->campo : 0u)))
-    printf("  pedidos %lu: respuestas %lu, sin respuesta %lu, incompletas %lu, CRC malo %lu, otras tramas %lu\n",
-           DIF(pedidos), DIF(respuestas), DIF(sin_respuesta), DIF(incompletas), DIF(crc_malo), DIF(otras));
-    printf("  cabecera corrida %lu, marca de tiempo repetida %lu, sin pedido por 'imu muda' %lu\n", DIF(corridas),
-           DIF(repetidas), DIF(mudas));
+    printf("  ciclos de T_imu %lu, bytes %lu; muestras crudas %lu, tramas de estado %lu, de angulos %lu, otras %lu\n",
+           DIF(ciclos), DIF(bytes), DIF(crudas), DIF(estados), DIF(rpy), DIF(otras));
+    printf("  CRC malo %lu, bytes descartados %lu, muestras repetidas %lu, huecos %lu, reinicios de la TM151 %lu,\n"
+           "  pedidos %lu, ciclos con 'imu muda' %lu\n",
+           DIF(crc_malo), DIF(descartados), DIF(repetidas), DIF(huecos), DIF(reinicios), DIF(pedidos), DIF(mudas));
 #undef DIF
 }
 
@@ -1079,7 +1081,7 @@ static int cmd_imu(int argc, char **argv)
     anotar_comando(argc, argv);
     int s = 10;
     if (argc >= 2 && (!leer_entero(argv[1], &s) || s < 0 || s > 120)) {
-        printf("Uso: imu [segundos 0..120]   (por defecto 10; con 0 solo escribe los contadores)\n");
+        printf("Uso: imu [segundos 0..120]   (por defecto 10; con 0 solo escribe el estado y los contadores)\n");
         return 1;
     }
     imu_estado_t e0;
@@ -1092,15 +1094,26 @@ static int cmd_imu(int argc, char **argv)
         printf("La UART de la IMU no abrio: %s. Ver los mensajes del arranque.\n", imu_error());
         return 1;
     }
-    printf("IMU TM151 en UART%d (TX GPIO %d -> IMU, IMU -> RX GPIO %d), %lu baudios. T_imu cada %lu ms; espera "
-           "maxima de la respuesta %lu ms.%s\n",
+    printf("IMU TM151 en UART%d (TX GPIO %d -> IMU, IMU -> RX GPIO %d), %lu baudios. T_imu cada %lu ms lee las muestras\n"
+           "crudas que envia la TM151; el rumbo sale de integrar su giroscopio z.%s\n",
            e0.puerto, e0.tx, e0.rx, (unsigned long)e0.baudios, (unsigned long)e0.periodo_ms,
-           (unsigned long)e0.espera_ms, e0.muda ? " SIMULADA MUDA ('simular imu normal' la devuelve)." : "");
-    if (e0.hay_respuesta) {
-        printf("Primera respuesta a los %lu ms del arranque; la ultima, hace %lu ms (identificador de la IMU %u).\n",
+           e0.muda ? " SIMULADA MUDA ('simular imu normal' la devuelve)." : "");
+    if (e0.hay_muestra) {
+        printf("Primera muestra a los %lu ms del arranque; la ultima, hace %lu ms (identificador de la IMU %u).\n",
                (unsigned long)e0.primera_ms, (unsigned long)e0.edad_ms, (unsigned)e0.de_id);
+        printf("Sesgo del giroscopio z: %+.3f grados/s (%s); robot %s.\n", (double)e0.sesgo_gr_s,
+               e0.sesgo_ok ? "medido con el robot quieto" : "SIN MEDIR: deje el robot quieto 2 s",
+               e0.quieto ? "quieto" : "en movimiento");
+        printf("Acelerometro %+.3f %+.3f %+.3f g (el eje z de la IMU apunta hacia arriba si el ultimo es cerca de +1).\n",
+               (double)e0.acel_g[0], (double)e0.acel_g[1], (double)e0.acel_g[2]);
+        printf("Campo magnetico: %.2f veces el de la Tierra (no se usa).", (double)e0.mag_modulo);
+        if (e0.hay_estado) {
+            printf(" TM151: %.1f grados C, muestreo interno %u Hz.", (double)e0.temperatura_c,
+                   (unsigned)e0.frecuencia_hz);
+        }
+        printf("\n");
     } else {
-        printf("La IMU no ha respondido desde el arranque.\n");
+        printf("No ha llegado ninguna muestra desde el arranque.\n");
     }
     printf("Desde el arranque:\n");
     imprimir_imu_contadores(NULL, &e0);
@@ -1112,7 +1125,8 @@ static int cmd_imu(int argc, char **argv)
         return 0;
     }
 
-    printf("Angulos de la TM151 (grados), %d veces por segundo durante %d s. Enter para terminar antes.\n",
+    printf("Rumbo (integrado) y giro del giroscopio; alabeo y cabeceo del acelerometro (grados), %d veces por\n"
+           "segundo durante %d s. Enter para terminar antes.\n",
            IMU_POR_SEG, s);
     uart_flush_input(CONFIG_ESP_CONSOLE_UART_NUM);
     float primeros[IMU_POR_SEG];
@@ -1124,12 +1138,12 @@ static int cmd_imu(int argc, char **argv)
     int64_t t0 = esp_timer_get_time();
     for (int k = 0; k < s * IMU_POR_SEG; k++) {
         imu_estado(&e);
-        if (!e.hay_respuesta) {
-            printf("(sin respuesta todavia)\n");
+        if (!e.hay_muestra) {
+            printf("(sin muestras todavia)\n");
         } else {
-            printf("rumbo %+8.2f  alabeo %+7.2f  cabeceo %+7.2f  giro %+7.1f gr/s  hace %3lu ms%s\n",
-                   (double)e.rumbo_gr, (double)e.alabeo_gr, (double)e.cabeceo_gr, (double)e.giro_gr_s,
-                   (unsigned long)e.edad_ms, imu_al_dia() ? "" : "  (SIN RESPUESTA NUEVA)");
+            printf("rumbo %+8.2f  giro %+7.1f gr/s  alabeo %+6.2f  cabeceo %+6.2f  hace %3lu ms%s%s\n",
+                   (double)e.rumbo_gr, (double)e.giro_gr_s, (double)e.alabeo_gr, (double)e.cabeceo_gr,
+                   (unsigned long)e.edad_ms, e.quieto ? "  quieto" : "", imu_al_dia() ? "" : "  (SIN MUESTRA NUEVA)");
             /* Rumbo acumulado sin saltos de 360 grados. */
             if (n == 0) {
                 acumulado = 0.0f;
@@ -1170,12 +1184,14 @@ static int cmd_imu(int argc, char **argv)
         }
         ini /= np;
         fin /= np;
-        float rumbo_ini = e0.hay_respuesta ? e0.rumbo_gr : e.rumbo_gr;
+        float rumbo_ini = e0.hay_muestra ? e0.rumbo_gr : e.rumbo_gr;
         printf("  rumbo: cambio %+.2f grados (promedio del ultimo segundo menos el del primero); variacion total "
                "%.2f grados (maximo menos minimo)\n",
                fin - ini, (double)(umax - umin));
         printf("  rumbo al empezar %+.2f y al terminar %+.2f grados; alabeo %+.2f..%+.2f; cabeceo %+.2f..%+.2f\n",
                (double)rumbo_ini, (double)e.rumbo_gr, (double)amin, (double)amax, (double)cmin, (double)cmax);
+        printf("  sesgo del giroscopio z: %+.3f grados/s (%s)\n", (double)e.sesgo_gr_s,
+               e.sesgo_ok ? "medido" : "SIN MEDIR");
     }
     printf("Durante la lectura:\n");
     imprimir_imu_contadores(&e0, &e);
@@ -1217,7 +1233,7 @@ void consola_iniciar(void)
         {.command = "encoders", .help = "Encoders leidos por el ULP: mV, angulo y velocidad: encoders [segundos]", .func = cmd_encoders},
         {.command = "ulp", .help = "ULP: rondas contadas, tiempo de las conversiones, seqlock y vigilante: ulp [segundos]", .func = cmd_ulp},
         {.command = "prueba_vigilancia", .help = "Solo en calibracion: T_ctrl deja de latir y el ULP reinicia el chip", .func = cmd_prueba_vigilancia},
-        {.command = "imu", .help = "IMU TM151: contadores y angulos 5 veces por segundo: imu [segundos] (0 = solo contadores)", .func = cmd_imu},
+        {.command = "imu", .help = "IMU TM151: estado, contadores y rumbo (giroscopio) 5 veces por segundo: imu [segundos] (0 = solo estado)", .func = cmd_imu},
     };
     for (size_t i = 0; i < sizeof(comandos) / sizeof(comandos[0]); i++) {
         ESP_ERROR_CHECK(esp_console_cmd_register(&comandos[i]));

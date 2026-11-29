@@ -37,12 +37,13 @@ medidor_t g_med_periodo = MEDIDOR("periodo", "Periodo entre ISR del gptimer (con
 medidor_t g_med_duracion = MEDIDOR("duracion", "Duracion del trabajo de T_ctrl (contador de ciclos)", 240, 0);
 medidor_t g_med_cap_periodo = MEDIDOR("cap_periodo", "Periodo en el pin de medida (captura MCPWM)", 80, 900);
 medidor_t g_med_cap_ancho = MEDIDOR("cap_ancho", "Ancho del pulso en el pin de medida (captura MCPWM)", 80, 0);
-/* T_imu (P4c): inicio en casillas de 10 us (hasta 2 ms) y respuesta en casillas de 50 us (hasta 10 ms). */
+/* T_imu (P4c): inicio en casillas de 10 us (hasta 2 ms) y tiempo entre muestras en casillas de 100 us
+ * (hasta 20 ms; la TM151 de Striker 1 envia una cada ~11 ms). */
 medidor_t g_med_imu_inicio = MEDIDOR_ANCHO("imu_inicio", "T_imu: de su liberacion al inicio de su trabajo", 1, 0, 10);
-medidor_t g_med_imu_resp =
-    MEDIDOR_ANCHO("imu_resp", "TM151: del pedido a la respuesta completa (solo las validas)", 1, 0, 50);
+medidor_t g_med_imu_dt =
+    MEDIDOR_ANCHO("imu_dt", "TM151: entre dos muestras crudas (reloj de la IMU)", 1, 0, 100);
 medidor_t g_med_imu_cpu =
-    MEDIDOR("imu_cpu", "TM151: CPU de cada transaccion, sin la espera (contador de ciclos)", 240, 0);
+    MEDIDOR("imu_cpu", "T_imu: CPU de cada ciclo (leer, decodificar e integrar; contador de ciclos)", 240, 0);
 
 volatile uint32_t g_activaciones;
 volatile uint32_t g_perdidas;

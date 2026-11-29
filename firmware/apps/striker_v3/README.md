@@ -77,11 +77,12 @@ Programa del ULP: 640 B de código y 24 B de valores iniciales (`ulp_main.bin`, 
 
 Con Striker 1 elegido, `app_main` abre la UART1 de la TM151 (TX GPIO 17, RX GPIO 18, 115 200 baudios) antes de crear las tareas: [`tm151_imu.cpp`](../../components/sensors/tm151/src/tm151_imu.cpp), en el componente [`tm151`](../../components/sensors/tm151/README.md), sobre el puerto UART de `striker_hal` ([`uart_port.cpp`](../../components/striker_hal/src/uart_port.cpp)). Sin robot no se toca la UART.
 
-- **Pedido y respuesta.** Cada 20 ms (o 10, según `menuconfig`), `T_imu` descarta lo que haya llegado, envía el pedido de ángulos (13 B) y lee exactamente la respuesta (25 B). La lectura vuelve apenas llega el último byte, porque la UART avisa cuando su FIFO tiene 25 B. La TM151 de Striker 1 también envía tramas por su cuenta: las que no son de ángulos se descartan y se sigue leyendo. Espera hasta 8 ms: cabe en el plazo de 10 ms y, con periodo de 10 ms, también mide las respuestas que pasen del plazo de 5 ms. Las tramas las arma y revisa [`tm151_protocolo.c`](../../components/sensors/tm151/src/tm151_protocolo.c), igual byte a byte que la biblioteca del fabricante.
-- **Interrupción en el Core 0.** La Entrega 1 (sección 3.2.2) inicializa la UART de los sensores desde el Core 1. Aquí se abre desde `app_main`, en el Core 0: la interrupción de la UART no retrasa la activación de `T_ctrl` y a `T_imu` solo le llega el aviso entre núcleos que la despierta. La UART tiene un solo dueño (`T_imu`), así que no lleva mutex (sección 3.5.1).
-- **Muestra.** Con cada respuesta válida, `T_imu` publica en `mb_imu` el rumbo (en radianes, con el sentido de la TM151), la velocidad de giro calculada con dos respuestas seguidas y el reloj de la IMU, y la hora de llegada. La respuesta de ángulos no trae aceleraciones: van en 0. El sentido del rumbo frente al robot se mide en el robot antes de usarlo en el estimador (P6b).
-- **Guarda y falla.** La guarda de sensores pide encoders al día e IMU al día (una respuesta de hace 2,5 periodos o menos: 50 ms con 20 ms). En Teleop, Ruta o Autotune, 500 ms sin respuesta de la IMU → Falla (`sensores`), detectada con 1 ms de resolución; `rearmar` sale de ahí cuando la IMU vuelve a responder. `simular imu muda` hace que `T_imu` deje de enviar el pedido, como si la IMU no respondiera, y `simular imu normal` lo devuelve.
-- **Medidas.** `stats` agrega `imu_inicio`, `imu_resp` e `imu_cpu` (ver «Comandos»). Si el máximo de `imu_resp` pasa de ~4,5 ms, el plan pide `T_imu` cada 20 ms con plazo de 10 ms. En Striker 1 llegó a 8 ms (P4c, 2026-11-28), así que 20 ms es el valor por defecto de la opción «Periodo de T_imu» del menú «Striker v3: robot y motores»; un `sdkconfig` creado antes conserva la opción que tenía.
+- **Escucha del flujo (D34).** La TM151 de Striker 1 envía por su cuenta unas 90 tramas crudas (giroscopio, acelerómetro y magnetómetro, 49 B) y 90 de estado por segundo. Cada 10 ms, `T_imu` lee sin esperar lo que llegó (la UART entrega los bytes cada 32 o tras 3 bytes de silencio, y su buffer guarda ~150 ms) y lo pasa por el lector de tramas de [`tm151_protocolo.c`](../../components/sensors/tm151/src/tm151_protocolo.c), que busca la cabecera, revisa el CRC y entrega cada trama apenas llega su último byte (probado en la PC contra la biblioteca del fabricante). Si no llegan muestras crudas en 50 ms, `T_imu` las pide (una por ciclo): así también sirve una TM151 que solo responde a pedidos.
+- **Rumbo con el giroscopio.** El rumbo que calcula la TM151 no sirve en el robot: su magnetómetro mide unas 3,5 veces el campo de la Tierra, porque domina el de los imanes de los motores, que gira con el robot, y el rumbo queda fijo (pruebas del 2026-11-28 con `imu_crudo` de `striker_hw_test`). Por eso el rumbo sale de integrar el giro del eje z con [`GyroHeading`](../../components/striker_domain/include/striker_domain/gyro_heading.hpp) (`striker_domain`): el sesgo del giroscopio se mide con el robot quieto (giro bajo 1 °/s durante 0,5 s; el primer segundo quieto se promedia y después sigue un filtro de 5 s), y mientras está quieto el rumbo no cambia, así que en reposo no deriva. Una muestra repetida no se integra, y tampoco un hueco de más de 250 ms ni un reinicio de la TM151 (su reloj vuelve atrás): el rumbo sigue desde el último valor.
+- **Interrupción en el Core 0.** La Entrega 1 (sección 3.2.2) inicializa la UART de los sensores desde el Core 1. Aquí se abre desde `app_main`, en el Core 0: la interrupción de la UART no retrasa la activación de `T_ctrl`, y `T_imu` no espera a la UART: lee lo que ya llegó. La UART tiene un solo dueño (`T_imu`), así que no lleva mutex (sección 3.5.1).
+- **Muestra.** En cada ciclo con al menos una muestra cruda nueva, `T_imu` publica en `mb_imu` el rumbo (en radianes, con el sentido del eje z de la TM151), el giro z sin el sesgo, las aceleraciones en x e y del acelerómetro filtrado (con el robot horizontal, la gravedad queda en z) y la hora de la última muestra; `calibration` es 3 cuando ya se midió el sesgo. El alabeo y el cabeceo salen del acelerómetro (solo en la consola). El sentido del rumbo frente al robot se mide en el robot antes de usarlo en el estimador (P6b).
+- **Guarda y falla.** La guarda de sensores pide encoders al día e IMU al día (una muestra cruda de hace 50 ms o menos, unas 4 muestras). En Teleop, Ruta o Autotune, 500 ms sin datos de la IMU → Falla (`sensores`), detectada con 1 ms de resolución; `rearmar` sale de ahí cuando vuelven los datos. `simular imu muda` hace que `T_imu` descarte lo que llega de la TM151 (como si no enviara nada) y `simular imu normal` lo devuelve.
+- **Medidas.** `stats` agrega `imu_inicio`, `imu_dt` e `imu_cpu` (ver «Comandos»). Como `T_imu` ya no espera respuestas, su tiempo es solo el de leer y decodificar: el periodo vuelve a los 10 ms de la Entrega 1 y desaparece la opción «Periodo de T_imu» (D33, cuando `T_imu` pedía los ángulos y la respuesta tardaba hasta 8 ms).
 - Striker 1 no tiene sensor de distancia: `T_range` queda sin trabajo y `RobotConfig::range_i2c`, sin pines.
 
 ## Comandos
@@ -91,7 +92,7 @@ Con Striker 1 elegido, `app_main` abre la UART1 de la TM151 (TX GPIO 17, RX GPIO
 | `estado` | Modo, guardas, WiFi, tiempo encendido, activaciones de `T_ctrl` (y perdidas), pin de medida y carga |
 | `stats reset` | Reinicia las medidas (hacerlo al empezar cada prueba) |
 | `stats` | Tabla de medidas, tareas, carga de cada núcleo, pila libre y memoria |
-| `hist <medida>` | Histograma en CSV para graficar (casillas de 1 µs; de 10 µs en `imu_inicio` y de 50 µs en `imu_resp`). Correrlo **antes** de `stats`: `stats` perturba un poco al final |
+| `hist <medida>` | Histograma en CSV para graficar (casillas de 1 µs; de 10 µs en `imu_inicio` y de 100 µs en `imu_dt`). Correrlo **antes** de `stats`: `stats` perturba un poco al final |
 | `pin_medida <9..14\|off>` | Activa el pin de medida y la captura MCPWM |
 | `carga_ctrl <0..200>` | Hace que `T_ctrl` simule ese trabajo, en µs (para validar las medidas) |
 | `conteo <on\|off>` | Cada 10 s imprime `conteo <activaciones> <us desde el arranque>` |
@@ -99,7 +100,7 @@ Con Striker 1 elegido, `app_main` abre la UART1 de la TM151 (TX GPIO 17, RX GPIO
 | `modo [nombre]` | Sin nombre, muestra el modo. Con `idle`, `teleop`, `ruta`, `autotune` o `calibracion`, se lo pide a `T_supervisor` |
 | `rearmar` | Sale de Falla, si la causa ya no está |
 | `simular sensores <on\|off\|falla>` y `simular estimador <on\|off>` | Simula sensores y estimador para probar las guardas; `falla` provoca una falla de sensores. `sensores` solo sin robot: con robot, encoders e IMU son reales |
-| `simular imu <muda\|normal>` | Con robot: `T_imu` deja de enviar el pedido, como si la IMU no respondiera (en Teleop, Ruta o Autotune, Falla a los 500 ms), o lo vuelve a enviar |
+| `simular imu <muda\|normal>` | Con robot: `T_imu` descarta lo que llega de la TM151, como si no enviara nada (en Teleop, Ruta o Autotune, Falla a los 500 ms), o la vuelve a leer |
 | `red [reset]` | WiFi, datagramas, latidos (intervalo y huecos), pérdidas del enlace y telemetría |
 | `params` | Plazos, red (sin mostrar el nombre ni la clave) y simulaciones, leídos con el mutex de ParamStore |
 | `colas` | Las primitivas de FreeRTOS entre tareas, quién las usa y cuánto tienen |
@@ -111,7 +112,7 @@ Con Striker 1 elegido, `app_main` abre la UART1 de la TM151 (TX GPIO 17, RX GPIO
 | `encoders [s]` | Durante s segundos (10 por defecto), 5 veces por segundo: mV, ángulo y velocidad (rad/s y rpm) de cada encoder. Al final, tensión mínima y máxima y velocidad RMS y pico. Enter termina antes |
 | `ulp [s]` | Cuenta las rondas del ULP durante s segundos (1 por defecto) frente a `esp_timer`; reloj del ULP, tiempo de las 3 conversiones, rondas largas, lecturas del seqlock, vigilante y canales |
 | `prueba_vigilancia` | Solo en Calibración: `T_ctrl` deja de latir y el aviso no se confirma. Parada a los ~60 ms y reinicio del chip unos 100 ms después; al arrancar de nuevo, la placa escribe las rondas |
-| `imu [s]` | IMU: puerto, contadores desde el arranque (pedidos, respuestas, sin respuesta, incompletas, CRC malo, otras tramas) y, durante s segundos (10 por defecto; 0 = solo los contadores), rumbo, alabeo, cabeceo y velocidad de giro 5 veces por segundo. Al final, el cambio del rumbo (promedio del último segundo menos el del primero) y su variación total |
+| `imu [s]` | IMU: puerto, sesgo del giroscopio, acelerómetro, campo magnético, temperatura, contadores desde el arranque (muestras crudas, tramas de estado, CRC malo, repetidas, huecos, reinicios de la TM151, pedidos) y, durante s segundos (10 por defecto; 0 = solo eso), rumbo, giro, alabeo y cabeceo 5 veces por segundo. Al final, el cambio del rumbo (promedio del último segundo menos el del primero) y su variación total |
 
 Medidas de `stats` (en µs):
 
@@ -121,8 +122,8 @@ Medidas de `stats` (en µs):
 - `duracion`: trabajo de `T_ctrl` (contador de ciclos).
 - `cap_periodo` y `cap_ancho`: periodo y ancho del pulso en el pin de medida, medidos por hardware con la captura MCPWM (12,5 ns). Si el pulso es más corto que la latencia de la interrupción de la captura, `stats` lo dice en vez de «sin datos».
 - `imu_inicio`: de la liberación de `T_imu` al inicio de su trabajo (`esp_timer`).
-- `imu_resp`: del pedido a la IMU a su respuesta completa, solo las válidas (`esp_timer`). Es lo que el plan compara con 4,5 ms.
-- `imu_cpu`: CPU de cada transacción con la IMU (descartar, escribir y decodificar), sin la espera (contador de ciclos).
+- `imu_dt`: tiempo entre dos muestras crudas de la TM151, con su reloj (~11 ms en Striker 1).
+- `imu_cpu`: CPU de cada ciclo de `T_imu`: leer lo que llegó, decodificar e integrar (contador de ciclos).
 
 La carga de cada núcleo es 100 % menos lo que usó su tarea `IDLE0` o `IDLE1` desde el último `stats reset`. En la tabla de tareas, `ejec` cuenta desde que la activación empieza hasta que termina, con las interrupciones, las tareas más prioritarias y las esperas (por ejemplo, el envío por WiFi en `T_telemetry`); el tiempo de CPU de cada tarea está en la tabla de carga.
 
@@ -132,7 +133,7 @@ La carga de cada núcleo es 100 % menos lo que usó su tarea `IDLE0` o `IDLE1` d
 
 - De Idle a Teleop o Autotune: latido de la PC vigente y sensores listos (con robot, encoders al día e IMU al día; sin robot, simulados). Ruta pide además el estimador. Calibración no pide sensores. La batería se toma como buena: en la Entrega 2 no hay medición (D18).
 - Desde cualquier modo armado: `parar`, `modo idle` o 300 ms sin latido → Idle. Al entrar en un modo armado se arman los motores y al salir se desarman, con parada inmediata.
-- `T_ctrl` pierde 3 activaciones seguidas con un modo armado, o el vigilante del ULP no ve su latido en 60 ms → Falla (`desborde_ctrl`). El ULP deja de publicar rondas 2 ms o su programa falla → Falla (`ulp`). En Teleop, Ruta o Autotune, la IMU sin respuesta 500 ms (o, sin robot, `simular sensores falla`) → Falla (`sensores`). De Falla solo se sale con `rearmar`, cuando la causa ya no está.
+- `T_ctrl` pierde 3 activaciones seguidas con un modo armado, o el vigilante del ULP no ve su latido en 60 ms → Falla (`desborde_ctrl`). El ULP deja de publicar rondas 2 ms o su programa falla → Falla (`ulp`). En Teleop, Ruta o Autotune, la IMU sin datos 500 ms (o, sin robot, `simular sensores falla`) → Falla (`sensores`). De Falla solo se sale con `rearmar`, cuando la causa ya no está.
 
 Cada transición se publica en el grupo de eventos `eg_mode` (un bit por modo y el bit `ARMADO`, que se apaga antes de salir de un modo armado) y en el buzón `mb_ctrl_cmd`, y la consola escribe una línea con la hora y el motivo:
 
@@ -170,7 +171,7 @@ python herramientas/latido_pc.py --ip 192.168.43.17 --prueba-corte 10  # 10 cort
 
 Desde P4b hay dos más, cada una con su `probar_en_pc.sh`: [`striker_domain/test`](../../components/striker_domain/test/prueba_encoder_velocity.cpp), el estimador de las ruedas (ángulo, desenrollado, saltos descartados y ruido), y [`striker_hal/test`](../../components/striker_hal/test/prueba_ulp.c), el programa del ULP tal cual con un reloj simulado: periodo exacto de la ronda aunque el contador dé la vuelta, seqlock y ocho casos del vigilante (aviso a las 240 rondas, reinicio a las 640 si nadie atiende, sin reinicio si la CPU confirma o desarma, y rearme).
 
-Desde P4c, [`tm151/test`](../../components/sensors/tm151/test/prueba_protocolo.c) compara las tramas de la TM151 con la biblioteca del fabricante: el pedido, byte a byte; 3000 respuestas armadas por el fabricante, con los mismos bits al decodificarlas; y bytes sueltos antes de la trama, tramas cortadas, cada bit cambiado y tramas de otro comando.
+Desde P4c, [`tm151/test`](../../components/sensors/tm151/test/prueba_protocolo.c) compara las tramas de la TM151 con la biblioteca del fabricante: el pedido, byte a byte; 3000 respuestas armadas por el fabricante, con los mismos bits al decodificarlas; y bytes sueltos antes de la trama, tramas cortadas, cada bit cambiado y tramas de otro comando. El lector del flujo continuo recibe 4000 tramas crudas, de estado y de ángulos armadas por el fabricante, con basura entre ellas y algunas con un bit cambiado: entrega las buenas con los mismos bits y en orden, descarta las malas y encuentra una trama buena que empieza dentro de una mala. La prueba de `striker_domain` agrega [`GyroHeading`](../../components/striker_domain/test/prueba_gyro_heading.cpp): sesgo medido quieto, giro de 90° (±1°), sin deriva en 60 s de reposo, paso por ±180° y huecos.
 
 ## Qué se espera (placa sola)
 
@@ -232,11 +233,11 @@ Con Striker 1 en menuconfig. El robot no se empuja ni se giran sus ruedas: para 
 
 | Prueba | Cómo | Esperado |
 |---|---|---|
-| Arranque | `flash monitor` | `imu: TM151 en UART1 (TX 17, RX 18, 115200 baudios) responde; rumbo ... grados; T_imu cada 20 ms` |
-| Contadores | `imu 0` | Respuestas casi igual a pedidos; sin respuesta, incompletas, CRC malo y otras tramas en 0 o casi |
+| Arranque | `flash monitor` | `imu: TM151 en UART1 (TX 17, RX 18, 115200 baudios) envia muestras crudas; rumbo por el giroscopio ...; T_imu cada 10 ms` |
+| Contadores | `imu 0` con el robot quieto 2 s | ~90 muestras crudas y ~90 de estado por segundo; CRC malo, huecos y reinicios en 0 o casi; sesgo medido (unas décimas de grado/s o menos) |
 | Deriva en reposo | `imu 10` con el robot quieto | Cambio y variación del rumbo menores a 0,5° |
-| Giro de 90° | `imu 20`; a los 3 s, girar el soporte 90° y dejarlo quieto | Cambio de 90° ± 3°; el signo dice hacia dónde crece el rumbo |
-| Tiempos | `stats reset`, 100 s (5 000 pedidos con 20 ms), `hist imu_resp` y `stats` | `imu_resp` de ~3–8 ms (8 ms es el tope de espera) y respuesta máxima de `T_imu` por debajo de su plazo de 10 ms. Con la IMU andando, `activacion` cumple la Entrega 1: el 99,9 % dentro de 10 µs y el peor caso en 25 µs o menos |
-| IMU muda | Latido de la PC, `modo teleop`, `simular imu muda` | A los 500 ms, `IMU sin respuesta hace 500 ms con el robot en movimiento: teleop -> falla`; `rearmar` se rechaza hasta `simular imu normal` |
+| Giro de 90° | `imu 20`; a los 3 s, girar el soporte 90° (antihorario visto desde arriba) y dejarlo quieto | Cambio de 90° ± 3°; si sale −90°, el eje z de la IMU apunta hacia abajo |
+| Tiempos | `stats reset`, 100 s, `hist imu_dt` y `stats` | `imu_dt` de ~11 ms; `imu_cpu` y la ejecución de `T_imu` muy por debajo de 1 ms; con la IMU andando, `activacion` cumple la Entrega 1: el 99,9 % dentro de 10 µs y el peor caso en 25 µs o menos |
+| IMU muda | Latido de la PC, `modo teleop`, `simular imu muda` | A los 500 ms, `IMU sin datos hace 500 ms con el robot en movimiento: teleop -> falla`; `rearmar` se rechaza hasta `simular imu normal` |
 
 Resultados medidos en la placa: [`2026-11-28_p2_p3a.md`](../../../docs/striker_v3/pruebas/2026-11-28_p2_p3a.md) (P2 y P3a) y [`2026-11-28_p3b.md`](../../../docs/striker_v3/pruebas/2026-11-28_p3b.md) (P3b). En el robot: [`2026-11-28_p4b.md`](../../../docs/striker_v3/pruebas/2026-11-28_p4b.md) (P4a y P4b: rondas del ULP a −0,02 %, vigilante a los 60 y 160 ms, `duracion` de 15,75 µs en promedio y ninguna activación perdida; no cumplen el motor 2 al 20 % ni el ruido en reposo de E2 y E3).

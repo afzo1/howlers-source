@@ -2,7 +2,7 @@
  * Striker v3 - tareas de FreeRTOS.
  *
  * Nucleos, prioridades y periodos de la Entrega 1 (seccion 3):
- *   Core 1: T_ctrl 22 (1 ms, la despierta el gptimer), T_imu 21 (20 o 10 ms),
+ *   Core 1: T_ctrl 22 (1 ms, la despierta el gptimer), T_imu 21 (10 ms),
  *           T_nav 20 (10 ms, desfasada 6 ms), T_range 18 (50 ms).
  *   Core 0: T_supervisor 19 (20 ms y avisos), T_net 15 (datagramas),
  *           T_telemetry 12 (tramas de T_nav, cada 20 ms), T_autotune 10
@@ -11,8 +11,8 @@
  * red.c); T_nav arma las tramas de telemetria; T_ctrl configura los ESC del
  * robot elegido en menuconfig, y en cada activacion late para el vigilante
  * del ULP, lee los encoders (encoders.h, P4b) y escribe a los ESC la orden de
- * prueba vigente o la parada (motores.h, P4a); T_imu pide los angulos a la
- * TM151 y publica la muestra (imu.h, P4c), cada 10 o 20 ms segun menuconfig.
+ * prueba vigente o la parada (motores.h, P4a); T_imu lee las muestras crudas
+ * que envia la TM151, integra el giroscopio y publica la muestra (imu.h, P4c).
  * Las demas solo se miden.
  */
 #include <stdio.h>
@@ -68,7 +68,7 @@ enum { T_CTRL, T_IMU, T_NAV, T_RANGE, T_SUPERVISOR, T_NET, T_TELEMETRY, T_AUTOTU
 
 static tarea_info_t s_tareas[NUM_TAREAS] = {
     [T_CTRL] = TAREA("T_ctrl", 1, 22, 1, 0, PILA_CTRL),
-    [T_IMU] = TAREA("T_imu", 1, 21, CONFIG_STRIKER_IMU_PERIODO_MS, 0, PILA_IMU),
+    [T_IMU] = TAREA("T_imu", 1, 21, IMU_PERIODO_MS, 0, PILA_IMU),
     [T_NAV] = TAREA("T_nav", 1, 20, 10, 6, PILA_NAV),
     [T_RANGE] = TAREA("T_range", 1, 18, 50, 0, PILA_RANGE),
     [T_SUPERVISOR] = TAREA("T_supervisor", 0, 19, 20, 0, PILA_SUP),
@@ -305,7 +305,7 @@ static void tarea_periodica(void *arg)
         if (t == &s_tareas[T_NAV]) {
             trabajo_nav();
         } else if (t == &s_tareas[T_IMU]) {
-            imu_ciclo(liberacion); /* espera la respuesta de la IMU: ejec incluye esa espera */
+            imu_ciclo(liberacion); /* lee lo que llego de la TM151, sin esperar */
         }
         uint32_t c1 = esp_cpu_get_cycle_count();
         int64_t fin = esp_timer_get_time();
