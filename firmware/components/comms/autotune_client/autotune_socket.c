@@ -136,6 +136,20 @@ int at_recibir_respuesta(int s, at_respuesta_t *r, uint32_t espera_ms, volatile 
     }
 }
 
+void at_descartar_entrada(int s)
+{
+    if (s < 0) {
+        return;
+    }
+    uint8_t basura[64];
+    /* Como mucho 16 lecturas: los acuses son cortos y llega uno por lote. */
+    for (int i = 0; i < 16; ++i) {
+        if (recv(s, basura, sizeof(basura), MSG_DONTWAIT) <= 0) {
+            return; /* no hay mas (si el servidor cerro, lo vera el proximo envio) */
+        }
+    }
+}
+
 void at_cerrar_ordenado(int s, uint32_t espera_ms)
 {
     if (s < 0) {

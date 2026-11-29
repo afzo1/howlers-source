@@ -105,6 +105,9 @@ static bool mandar_lote(void)
     if (!at_enviar(s_sock, s_lote, AT_CABECERA + (size_t)largo)) {
         return false;
     }
+    if (s_solo_datos) {
+        at_descartar_entrada(s_sock); /* los acuses del registrador de datos */
+    }
     taskENTER_CRITICAL(&s_mux);
     s_estado.lotes++;
     s_estado.muestras += n;

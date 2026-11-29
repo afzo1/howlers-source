@@ -101,6 +101,13 @@ void at_cerrar(int s);
  * mande un RST y el servidor pierda lo que aun no proceso. */
 void at_cerrar_ordenado(int s, uint32_t espera_ms);
 
+/* Lee sin esperar y descarta lo que el servidor haya mandado. El registrador de
+ * datos contesta un acuse (ACK) por lote; si nadie los lee, a los 6 sin leer se
+ * llena la cola de recepcion de lwIP (CONFIG_LWIP_TCP_RECVMBOX_SIZE) y el envio
+ * avanza solo cada ~1,3 s. Descarta bytes sin mirar donde empieza cada mensaje:
+ * solo sirve cuando no se espera respuesta (modo de solo datos). */
+void at_descartar_entrada(int s);
+
 #ifdef __cplusplus
 }
 #endif
