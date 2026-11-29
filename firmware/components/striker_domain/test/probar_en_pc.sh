@@ -31,3 +31,14 @@ c++ "${banderas[@]}" -I"$core" -I"$dom/include" -I"$banco/include" -c "$aqui/pru
 c++ "${banderas[@]}" -I"$core" -I"$dom/include" -c "$dom/src/pid_ext.cpp" -o "$tmp/pid_ext.o"
 c++ "${banderas[@]}" "$tmp/prueba_pid_ext.o" "$tmp/pid_ext.o" "$tmp/pid_ext_banco.o" -o "$tmp/prueba_pid_ext"
 "$tmp/prueba_pid_ext"
+
+# Trayectoria de excitación del autotuning (P5b): contra mov_calculation.c del banco.
+banco_mov="$(cd "$dom/../../apps/bench_pid_autotuning/main" && pwd)"
+cc -std=gnu99 -O1 -g -w -fsanitize=address,undefined -fno-omit-frame-pointer -I"$banco_mov/include" \
+    -I"$aqui/sustitutos_banco" -c "$banco_mov/mov_calculation.c" -o "$tmp/mov_calculation_banco.o"
+cc -std=gnu99 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer \
+    -I"$banco_mov/include" -I"$aqui/sustitutos_banco" -c "$aqui/banco_trayectoria.c" -o "$tmp/banco_trayectoria.o"
+c++ "${banderas[@]}" -I"$core" -I"$dom/include" "$aqui/prueba_excitation_trajectory.cpp" \
+    "$dom/src/excitation_trajectory.cpp" "$tmp/mov_calculation_banco.o" "$tmp/banco_trayectoria.o" \
+    -o "$tmp/prueba_excitation_trajectory"
+"$tmp/prueba_excitation_trajectory"

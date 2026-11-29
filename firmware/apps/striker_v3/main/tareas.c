@@ -29,6 +29,7 @@
 #include "soc/gpio_reg.h"
 #include "soc/soc.h"
 
+#include "autotune.h"
 #include "encoders.h"
 #include "imu.h"
 #include "mensajes.h"
@@ -55,7 +56,7 @@ enum { T_CTRL, T_IMU, T_NAV, T_RANGE, T_SUPERVISOR, T_NET, T_TELEMETRY, T_AUTOTU
 #define PILA_SUP   4096
 #define PILA_NET   4096
 #define PILA_TEL   4096
-#define PILA_AUTO  4096
+#define PILA_AUTO  6144 /* sockets de lwIP (connect, select, send, recv) */
 #define PILA_STO   3072
 
 #define TAREA(nom, nuc, prio, per, desf, pila_b)                                                         \
@@ -359,6 +360,9 @@ void tareas_crear(void)
             break;
         case T_TELEMETRY:
             funcion = tarea_telemetria;
+            break;
+        case T_AUTOTUNE:
+            funcion = autotune_tarea; /* P5b */
             break;
         default:
             funcion = s_tareas[i].periodo_ms ? tarea_periodica : tarea_por_eventos;

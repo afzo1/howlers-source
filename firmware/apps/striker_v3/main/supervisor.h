@@ -79,6 +79,33 @@ void supervisor_avisar_ulp_isr(void);
 void supervisor_estado(sup_estado_t *e);
 bool supervisor_params(parametros_t *p);
 
+/* Sesion de autotuning (P5b). */
+typedef enum {
+    AT_FASE_LIBRE = 0,
+    AT_FASE_CONECTANDO,
+    AT_FASE_CORRIENDO,
+    AT_FASE_PIDIENDO, /* esperando la respuesta (o mandando los datos que quedan) */
+    AT_FASE_PAUSA,    /* 500 ms entre pasadas */
+} at_fase_t;
+
+typedef struct {
+    bool activa;
+    uint8_t fase;   /* at_fase_t */
+    bool solo_datos;
+    uint8_t pasada; /* 1 o 2 */
+    uint32_t sesion;
+    uint32_t ip;    /* del servidor, en el orden de la red */
+    uint16_t puerto;
+    float escala;
+    bool hay_resultado; /* ultima respuesta del servidor */
+    bool aceptadas;
+    uint8_t iteracion;
+    uint8_t convergio;
+    float kp[3], ki[3], kd[3];
+} supervisor_autotune_t;
+
+void supervisor_autotune(supervisor_autotune_t *a);
+
 /* Nombre corto de una falla: "", arranque, sensores, desborde_ctrl, ulp, bateria. */
 const char *supervisor_nombre_falla(falla_t f);
 

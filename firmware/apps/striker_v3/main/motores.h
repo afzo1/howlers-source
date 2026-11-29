@@ -101,6 +101,24 @@ const char *motores_texto_fin(uint8_t motivo);
 /* PID de rueda (P5a)                                                      */
 /* ---------------------------------------------------------------------- */
 
+/* ---------------------------------------------------------------------- */
+/* Autotuning (P5b)                                                        */
+/* ---------------------------------------------------------------------- */
+
+/* Limite de potencia de la trayectoria de excitacion (menuconfig). */
+int motores_limite_autotune_pct(void);
+/* Duracion de la trayectoria de excitacion, en ms (la del banco). */
+uint32_t motores_duracion_autotune_ms(void);
+/* Pasada en curso o la ultima: ms recorridos, tramo (0..3; 4 = termino) y
+ * muestras puestas en sb_autotune y perdidas por buffer lleno. */
+typedef struct {
+    uint32_t ms;
+    uint8_t tramo;
+    uint32_t muestras;
+    uint32_t perdidas;
+} motores_autotune_t;
+void motores_autotune(motores_autotune_t *a);
+
 /* Ganancias del banco para el robot elegido (rueda 0..2). */
 void motores_ganancias_banco(int i, float *kp, float *ki, float *kd);
 /* Ganancias con que arranca el PID (robot.cpp: las del banco ajustadas en el

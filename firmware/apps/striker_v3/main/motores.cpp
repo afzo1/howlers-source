@@ -13,6 +13,14 @@
 // -límite y 0) en vez de ±80 %, así que una rueda nunca cambia de sentido
 // durante un escalón; la orden dura lo pedido (≤ 5 s); y si la rueda no sigue
 // la consigna con la salida en el límite durante 500 ms, se detiene.
+//
+// Autotuning (P5b, D38): la orden ORDEN_AUTOTUNE recorre la trayectoria de
+// excitación del banco (striker_domain/excitation_trajectory.hpp) con los PID
+// de las tres ruedas y pone una muestra de 64 B por ms en sb_autotune, sin
+// esperar, para T_autotune. La salida va de -límite a +límite (la consigna
+// cambia de sentido), con el límite de Autotune de menuconfig; termina con la
+// trayectoria (15,7 s) o si una rueda no sigue la consigna con la salida en el
+// límite durante 1 s (una inversión de sentido del ESC ya tarda ~0,3 s).
 #include "motores.h"
 
 #include <cmath>
@@ -24,6 +32,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "sdkconfig.h"
+#include "striker_domain/excitation_trajectory.hpp"
 #include "striker_domain/pid_ext.hpp"
 
 #include "primitivas.h"
@@ -49,11 +58,22 @@ constexpr std::uint32_t kRegMax = CONFIG_STRIKER_MOTOR_MAX_MS;  // una muestra p
 constexpr float kKpMax = 20.0f;
 constexpr float kKiMax = 0.5f;
 constexpr float kKdMax = 0.5f;
+constexpr float kLimiteAutotune = static_cast<float>(CONFIG_STRIKER_AUTOTUNE_MAX_PCT);
+constexpr std::uint32_t kAtascoAutotuneMs = 1000;
+constexpr float kAtascoConsignaMin = 2.0f;  // rad/s: con consignas menores no se revisa
 
 striker::PidExt s_pid[3];
 float s_medida[3];                // velocidad que ve el PID (rad/s)
 striker::WheelGains s_ganancias;  // las que usa T_ctrl (se toman de mb_gains)
 std::uint32_t s_atasco_ms = 0;
+
+// Autotuning: lo escribe solo T_ctrl.
+striker::ExcitationTrajectory s_tray;
+float s_e1[3];  // e(k-1) y e(k-2) de cada rueda, en cero al empezar cada pasada
+float s_e2[3];
+std::uint32_t s_at_atasco[3];
+volatile std::uint32_t s_at_muestras = 0;
+volatile std::uint32_t s_at_perdidas = 0;
 
 // Registro del último escalón: lo escribe T_ctrl; la cabecera se copia con un
 // seqlock (s_reg_seq impar mientras T_ctrl la cambia). En RAM interna (20 KB
@@ -189,6 +209,79 @@ float IRAM_ATTR pasoVelocidad()
     return u;
 }
 
+// Un paso de la trayectoria de excitación: consignas, PID de las tres ruedas y
+// muestra para T_autotune. Escribe la potencia de cada rueda (en cero si la
+// orden terminó aquí).
+void IRAM_ATTR pasoAutotune(std::uint32_t ahora_ms, float pct[3])
+{
+    float lim = s_prueba.limite_pct;
+    lim = (lim < kLimiteAutotune) ? lim : kLimiteAutotune;
+    if (s_prueba.recien) {
+        striker::WheelGains g;
+        if (xQueuePeek(mb_gains, &g, 0) == pdTRUE) {
+            s_ganancias = g;
+        }
+        for (std::size_t i = 0; i < 3; i++) {
+            const bool ok = s_pid[i].setGains(s_ganancias.wheel[i]) == Status::Ok &&
+                            s_pid[i].configure(kPeriodoS, -lim, lim) == Status::Ok;
+            if (!ok) {
+                prueba_motor_terminar(&s_prueba, PM_FIN_CORTADA);
+                pct[0] = pct[1] = pct[2] = 0.0f;
+                return;
+            }
+            s_pid[i].reset();
+            s_e1[i] = 0.0f;
+            s_e2[i] = 0.0f;
+            s_at_atasco[i] = 0;
+        }
+        s_tray.reset(s_prueba.consigna_rad_s);  // la escala
+        s_at_muestras = 0;
+        s_at_perdidas = 0;
+    }
+    striker::PerWheel<float> sp{};
+    if (!s_tray.step(sp)) {
+        prueba_motor_terminar(&s_prueba, PM_FIN_TIEMPO);
+        pct[0] = pct[1] = pct[2] = 0.0f;
+        return;
+    }
+    striker::AutotuneSample m;
+    m.timestamp_ms = ahora_ms;
+    for (std::size_t i = 0; i < 3; i++) {
+        const float y = s_medida[i];
+        const float r = sp[i];
+        const float u = s_pid[i].update(r, y);
+        // Atasco: salida en el límite y la rueda por debajo del 20 % de la
+        // consigna, en su sentido, durante 1 s.
+        const float r_s = (r > 0.0f) ? r : -r;
+        const float y_s = (r > 0.0f) ? y : -y;
+        if (r_s >= kAtascoConsignaMin && std::fabs(u) >= lim - 0.001f && y_s < kAtascoFraccion * r_s) {
+            if (++s_at_atasco[i] >= kAtascoAutotuneMs) {
+                prueba_motor_terminar(&s_prueba, PM_FIN_ATASCO);
+                pct[0] = pct[1] = pct[2] = 0.0f;
+                return;
+            }
+        } else {
+            s_at_atasco[i] = 0;
+        }
+        pct[i] = u;
+        const float e = r - y;
+        m.motor_state[i] = y;
+        m.motor_setpoint[i] = r;
+        m.errors[i][0] = e;
+        m.errors[i][1] = s_e1[i];
+        m.errors[i][2] = s_e2[i];
+        s_e2[i] = s_e1[i];
+        s_e1[i] = e;
+    }
+    // Sin esperar y nunca a medias: una muestra cortada desalinearía el flujo.
+    if (xStreamBufferSpacesAvailable(sb_autotune) >= sizeof(m)) {
+        xStreamBufferSend(sb_autotune, &m, sizeof(m), 0);
+        s_at_muestras = s_at_muestras + 1;
+    } else {
+        s_at_perdidas = s_at_perdidas + 1;
+    }
+}
+
 const char* textoStatus(Status st)
 {
     switch (st) {
@@ -286,6 +379,8 @@ extern "C" void IRAM_ATTR motores_ciclo(std::uint32_t ahora_ms)
     if (activa && s_prueba.tipo == ORDEN_VELOCIDAD) {
         pct[s_prueba.rueda] = pasoVelocidad();
         registroCerrarSiTermino();  // se detuvo en este paso
+    } else if (activa && s_prueba.tipo == ORDEN_AUTOTUNE) {
+        pasoAutotune(ahora_ms, pct);
     }
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     s_prueba_seq = s_prueba_seq + 1;
@@ -410,6 +505,24 @@ extern "C" const char* motores_texto_fin(std::uint8_t motivo)
     default:
         return "";
     }
+}
+
+extern "C" int motores_limite_autotune_pct(void)
+{
+    return CONFIG_STRIKER_AUTOTUNE_MAX_PCT;
+}
+
+extern "C" std::uint32_t motores_duracion_autotune_ms(void)
+{
+    return striker::ExcitationTrajectory::durationMs();
+}
+
+extern "C" void motores_autotune(motores_autotune_t* a)
+{
+    a->ms = s_tray.elapsedMs();
+    a->tramo = s_tray.segment();
+    a->muestras = s_at_muestras;
+    a->perdidas = s_at_perdidas;
 }
 
 extern "C" void motores_ganancias_banco(int i, float* kp, float* ki, float* kd)

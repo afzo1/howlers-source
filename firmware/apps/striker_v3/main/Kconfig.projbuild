@@ -75,4 +75,21 @@ menu "Striker v3: robot y motores"
             Cada orden del comando "motor" termina sola a lo sumo en este
             tiempo y los ESC vuelven a parada.
 
+    config STRIKER_AUTOTUNE_MAX_PCT
+        int "Limite de potencia en Autotune (%)"
+        default 30
+        range 10 80
+        help
+            Potencia maxima de cada rueda durante la trayectoria de excitacion
+            del autotuning (P5b), en los dos sentidos. Con 30 % las ruedas no
+            llegan a las consignas de la trayectoria completa (17 a 20 rad/s):
+            se sube solo con la guia que lo indique (decision D29).
+
+    config STRIKER_AUTOTUNE_PUERTO
+        int "Puerto del servidor de autotuning"
+        default 8888
+        range 1 65535
+        help
+            Puerto TCP de python_server.py y data_logger_server.py en la PC.
+
 endmenu

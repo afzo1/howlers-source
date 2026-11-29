@@ -242,6 +242,37 @@ int main(void)
         REVISAR(p.fin_seq == 61 && p.fin_motivo == PM_FIN_REEMPLAZADA);
     }
 
+    /* 11. Autotuning (P5b): mismas reglas; la potencia la calcula T_ctrl. Se
+     * aplica solo armada, dura lo pedido y la corta el desarmado; con escala o
+     * limite fuera de rango no se aplica. */
+    {
+        prueba_motor_t p;
+        memset(&p, 0, sizeof(p));
+        uint32_t t = 0;
+        orden_motor_t a = orden_vel(70, 0, 0.4f, 15763, 30.0f);
+        a.tipo = ORDEN_AUTOTUNE;
+        REVISAR(prueba_motor_paso(&p, &a, true, t++, pct) && p.recien && p.tipo == ORDEN_AUTOTUNE &&
+                p.consigna_rad_s == 0.4f && p.limite_pct == 30.0f && pct[0] == 0.0f && pct[1] == 0.0f &&
+                pct[2] == 0.0f);
+        uint32_t activas = 1;
+        for (int i = 0; i < 20000; i++) {
+            if (prueba_motor_paso(&p, &a, true, t++, pct)) {
+                activas++;
+            }
+        }
+        REVISAR(activas == 15763 && p.fin_seq == 70 && p.fin_motivo == PM_FIN_TIEMPO);
+        orden_motor_t b = a;
+        b.seq = 71;
+        REVISAR(prueba_motor_paso(&p, &b, true, t++, pct));
+        REVISAR(!prueba_motor_paso(&p, &b, false, t++, pct) && p.fin_motivo == PM_FIN_DESARMADO);
+        float malas[][2] = {{0.0f, 30.0f}, {1.5f, 30.0f}, {-0.4f, 30.0f}, {NAN, 30.0f}, {0.4f, 0.0f}, {0.4f, NAN}};
+        for (unsigned k = 0; k < sizeof(malas) / sizeof(malas[0]); k++) {
+            orden_motor_t m = orden_vel(80 + k, 0, malas[k][0], 15763, malas[k][1]);
+            m.tipo = ORDEN_AUTOTUNE;
+            REVISAR(!prueba_motor_paso(&p, &m, true, t++, pct));
+        }
+    }
+
     if (g_fallas == 0) {
         printf("test_prueba_motor: todo bien\n");
     }

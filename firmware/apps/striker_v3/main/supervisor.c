@@ -28,6 +28,7 @@
  * ('escalon'), con los mismos limites que 'motor'; T_ctrl corre el PID y
  * registra la respuesta, y al terminar T_supervisor escribe sus metricas.
  */
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,6 +42,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "autotune.h"
 #include "encoders.h"
 #include "imu.h"
 #include "medicion.h"
@@ -104,6 +106,7 @@ static uint32_t s_fin_visto;        /* ultimo motores_fin() revisado */
 static uint32_t s_medida_seq;       /* orden cuya medida falta escribir (0 = ninguna) */
 static int64_t s_medida_hasta_us;
 static bool s_prueba_escalon;       /* la orden activa es un escalon de velocidad (P5a) */
+static bool s_prueba_autotune;      /* la orden activa es una pasada del autotuning (P5b) */
 static uint32_t s_escalon_seq;      /* escalon cuyas metricas faltan escribir (0 = ninguno) */
 static int64_t s_escalon_hasta_us;
 
@@ -111,6 +114,22 @@ static int64_t s_escalon_hasta_us;
 static float s_kp[3], s_ki[3], s_kd[3];
 static uint32_t s_ver_ganancias;
 static uint8_t s_fuente_ganancias;  /* 0 = iniciales, 1 = consola, 2 = autotuning (P5b), 3 = banco */
+
+/* Sesion de autotuning (P5b, D38). La dirige T_supervisor: T_autotune habla
+ * con el servidor y T_ctrl recorre la trayectoria. */
+static supervisor_autotune_t s_at;
+static int64_t s_at_pausa_hasta_us;
+static portMUX_TYPE s_at_mux = portMUX_INITIALIZER_UNLOCKED;
+#define PAUSA_AUTOTUNE_US 500000 /* entre pasadas, como el banco */
+
+/* Rango seguro de las ganancias que llegan del servidor (README del banco,
+ * 7.7: de ~0,25 a 4 veces las del banco). El servidor no las acota: solo les
+ * quita el signo. Orden R, L, B. */
+static const float KP_MIN[3] = {0.6f, 0.6f, 0.7f}, KP_MAX[3] = {10.0f, 10.0f, 11.0f};
+static const float KI_MAX[3] = {0.01f, 0.013f, 0.009f};
+static const float KD_MAX[3] = {0.008f, 0.009f, 0.014f};
+
+static void fin_de_pasada(int64_t ahora, uint8_t motivo);
 
 /* Vigilante del ULP (P4b). */
 static bool s_vig_prueba;           /* prueba_vigilancia en curso: no se confirma el aviso */
@@ -298,6 +317,19 @@ static uint32_t escribir_orden_velocidad(int rueda, float consigna, uint32_t dur
     return o.seq;
 }
 
+static uint32_t escribir_orden_autotune(float escala)
+{
+    orden_motor_t o = {
+        .seq = ++s_seq_buzon_motor,
+        .duracion_ms = motores_duracion_autotune_ms() + 100, /* la termina antes la trayectoria */
+        .tipo = ORDEN_AUTOTUNE,
+        .consigna_rad_s = escala,
+        .limite_pct = (float)motores_limite_autotune_pct(),
+    };
+    xQueueOverwrite(mb_motor_test, &o);
+    return o.seq;
+}
+
 /* Publica las ganancias vigentes para T_ctrl y para la consola. */
 static void publicar_ganancias(void)
 {
@@ -332,9 +364,12 @@ static void ganancias_iniciales(void)
 static void cerrar_prueba(int64_t ahora, const char *texto)
 {
     uint32_t fin = motores_fin();
-    const char *que = s_prueba_escalon ? "escalon rueda" : "motor";
+    const char *que = s_prueba_autotune ? "autotune: pasada" : (s_prueba_escalon ? "escalon rueda" : "motor");
+    const bool era_autotune = s_prueba_autotune;
+    uint8_t motivo_fin = PM_FIN_DESARMADO; /* si T_ctrl no la termino, la corto la salida del modo */
     s_prueba_activa = false;
-    if (encoders_hay() && encoders_inicio_ok()) {
+    s_prueba_autotune = false;
+    if (!era_autotune && encoders_hay() && encoders_inicio_ok()) {
         s_medida_seq = s_prueba_seq; /* T_ctrl la mide; se escribe al estar lista */
         s_medida_hasta_us = ahora + PLAZO_MEDIDA_US;
     }
@@ -346,11 +381,15 @@ static void cerrar_prueba(int64_t ahora, const char *texto)
     if ((fin >> 8) == (s_prueba_seq & 0xFFFFFFu)) {
         s_fin_visto = fin;
         uint8_t motivo = (uint8_t)(fin & 0xFFu);
+        motivo_fin = motivo;
         if (motivo != PM_FIN_REEMPLAZADA) {
             sup_log(ahora, "%s %d: %s; ESC en parada", que, s_prueba_motor, motores_texto_fin(motivo));
         }
     } else if (texto != NULL) {
         sup_log(ahora, "%s %d: %s; ESC en parada", que, s_prueba_motor, texto);
+    }
+    if (era_autotune) {
+        fin_de_pasada(ahora, motivo_fin);
     }
 }
 
@@ -361,6 +400,17 @@ static void cerrar_prueba(int64_t ahora, const char *texto)
 static void cambiar_modo(modo_t nuevo, int64_t ahora)
 {
     static const float CERO[3] = {0.0f, 0.0f, 0.0f};
+    if (s_modo == MODO_AUTOTUNE && nuevo != MODO_AUTOTUNE && s_at.activa) {
+        /* parar, enlace perdido o falla: se corta la sesion antes de cerrar su pasada
+         * (si termino sola, ya no estaba activa) */
+        taskENTER_CRITICAL(&s_at_mux);
+        s_at.activa = false;
+        s_at.fase = AT_FASE_LIBRE;
+        taskEXIT_CRITICAL(&s_at_mux);
+        autotune_cerrar();
+        sup_log(ahora, "autotune: sesion %lu cortada al salir del modo (autotune -> %s)", (unsigned long)s_at.sesion,
+                modos_nombre(nuevo));
+    }
     if (!modos_armado(nuevo)) {
         xEventGroupClearBits(eg_mode, EG_ARMADO);
         motores_desarmar(); /* parada en el acto, desde este nucleo */
@@ -715,6 +765,7 @@ static void revisar_prueba(int64_t ahora)
     if (ahora > s_prueba_fin_us + MARGEN_PRUEBA_US) {
         s_prueba_activa = false;
         s_prueba_escalon = false;
+        s_prueba_autotune = false;
         if (modos_armado(s_modo)) {
             motores_desarmar();
             modo_t antes = s_modo;
@@ -796,6 +847,235 @@ static void revisar_prueba_vigilancia(int64_t ahora)
             (unsigned long)(PLAZO_VIGILANCIA_US / 1000), modos_nombre(antes), modos_nombre(despues));
 }
 
+/* ---------------------------------------------------------------------- */
+/* Sesion de autotuning (P5b, D38)                                         */
+/* ---------------------------------------------------------------------- */
+
+static void ip_texto(uint32_t ip, char t[16])
+{
+    snprintf(t, 16, "%u.%u.%u.%u", (unsigned)(ip & 0xFFu), (unsigned)((ip >> 8) & 0xFFu),
+             (unsigned)((ip >> 16) & 0xFFu), (unsigned)(ip >> 24));
+}
+
+static void at_fase(at_fase_t f)
+{
+    taskENTER_CRITICAL(&s_at_mux);
+    s_at.fase = (uint8_t)f;
+    taskEXIT_CRITICAL(&s_at_mux);
+}
+
+/* Dentro del rango seguro? Si no, *rueda dice cual (0..2). */
+static bool ganancias_seguras(const at_respuesta_t *r, int *rueda)
+{
+    for (int m = 0; m < 3; m++) {
+        const bool ok = isfinite(r->kp[m]) && isfinite(r->ki[m]) && isfinite(r->kd[m]) && r->kp[m] >= KP_MIN[m] &&
+                        r->kp[m] <= KP_MAX[m] && r->ki[m] >= 0.0f && r->ki[m] <= KI_MAX[m] && r->kd[m] >= 0.0f &&
+                        r->kd[m] <= KD_MAX[m];
+        if (!ok) {
+            *rueda = m;
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Termina la sesion: cierra el socket y, si sigue en Autotune, vuelve a Idle. */
+static void at_terminar(int64_t ahora, bool ok, const char *texto)
+{
+    taskENTER_CRITICAL(&s_at_mux);
+    s_at.activa = false;
+    s_at.fase = AT_FASE_LIBRE;
+    taskEXIT_CRITICAL(&s_at_mux);
+    autotune_cerrar();
+    modo_t antes = s_modo;
+    modo_t despues = s_modo;
+    if (s_modo == MODO_AUTOTUNE) {
+        despues = aplicar(ok ? EV_AUTOTUNE_FIN : EV_AUTOTUNE_FALLO, FALLA_NINGUNA, ahora);
+    }
+    sup_log(ahora, "autotune: %s: %s -> %s", texto, modos_nombre(antes), modos_nombre(despues));
+}
+
+/* Pasada de la trayectoria de excitacion en T_ctrl. */
+static void at_correr(int64_t ahora)
+{
+    uint32_t seq = escribir_orden_autotune(s_at.escala);
+    s_prueba_activa = true;
+    s_prueba_escalon = false;
+    s_prueba_autotune = true;
+    s_prueba_seq = seq;
+    s_prueba_motor = s_at.pasada;
+    s_prueba_fin_us = ahora + (int64_t)(motores_duracion_autotune_ms() + 100u) * 1000;
+    at_fase(AT_FASE_CORRIENDO);
+    sup_log(ahora,
+            "autotune: pasada %d, trayectoria del banco (%.1f s, escala %.2f, potencia de -%d a +%d %%); PID Kp "
+            "%.4f/%.4f/%.4f, Ki %.5f/%.5f/%.5f, Kd %.5f/%.5f/%.5f (R/L/B)",
+            s_at.pasada, (double)motores_duracion_autotune_ms() / 1000.0, (double)s_at.escala,
+            motores_limite_autotune_pct(), motores_limite_autotune_pct(), (double)s_kp[0], (double)s_kp[1],
+            (double)s_kp[2], (double)s_ki[0], (double)s_ki[1], (double)s_ki[2], (double)s_kd[0], (double)s_kd[1],
+            (double)s_kd[2]);
+}
+
+/* Termino una pasada en T_ctrl (lo llama cerrar_prueba). */
+static void fin_de_pasada(int64_t ahora, uint8_t motivo)
+{
+    if (!s_at.activa) {
+        return;
+    }
+    if (motivo != PM_FIN_TIEMPO) {
+        char t[128];
+        snprintf(t, sizeof(t), "la pasada %d se corto (%s)", s_at.pasada, motores_texto_fin(motivo));
+        at_terminar(ahora, false, t);
+        return;
+    }
+    motores_autotune_t a;
+    motores_autotune(&a);
+    sup_log(ahora, "autotune: pasada %d completa: %lu muestras (%.1f s) y %lu perdidas por buffer lleno; %s",
+            s_at.pasada, (unsigned long)a.muestras, (double)a.muestras / 1000.0, (unsigned long)a.perdidas,
+            s_at.solo_datos ? "se manda lo que falta y se cierra" : "se piden las ganancias (hasta 30 s)");
+    at_fase(AT_FASE_PIDIENDO);
+    autotune_fin_corrida(s_at.sesion);
+}
+
+/* CMD_AUTOTUNE: empieza una sesion desde Idle. */
+static void pedir_autotune(const comando_t *c, int64_t ahora)
+{
+    const char *quien = (c->origen == ORIGEN_RED) ? "PC" : "consola";
+    const float escala = c->f[0];
+    const char *motivo = NULL;
+    if (!motores_hay_robot()) {
+        motivo = "sin robot: elija Striker 1 en menuconfig";
+    } else if (!motores_listos()) {
+        motivo = "los ESC no se configuraron (ver el arranque)";
+    } else if (!encoders_ok()) {
+        motivo = "sin encoders al dia";
+    } else if (s_at.activa) {
+        motivo = "ya hay una sesion en curso";
+    } else if (s_modo != MODO_IDLE) {
+        motivo = "solo desde idle";
+    } else if (c->ip_servidor == 0) {
+        motivo = "falta la IP del servidor";
+    } else if (!(escala >= 0.1f && escala <= 1.0f)) {
+        motivo = "escala fuera de rango (0.1 a 1)";
+    }
+    if (motivo != NULL) {
+        sup_log(ahora, "%s pide autotune: rechazado (%s); sigue en %s", quien, motivo, modos_nombre(s_modo));
+        responder(c, false, motivo);
+        return;
+    }
+    ordenar(c, EV_CMD_AUTOTUNE, MODO_AUTOTUNE, false, "autotune", ahora);
+    if (s_modo != MODO_AUTOTUNE) {
+        return; /* las guardas no lo dejaron (ya quedo escrito) */
+    }
+    taskENTER_CRITICAL(&s_at_mux);
+    s_at.activa = true;
+    s_at.fase = AT_FASE_CONECTANDO;
+    s_at.sesion++;
+    s_at.pasada = 1;
+    s_at.ip = c->ip_servidor;
+    s_at.puerto = (uint16_t)CONFIG_STRIKER_AUTOTUNE_PUERTO;
+    s_at.escala = escala;
+    s_at.solo_datos = (c->arg == 1);
+    taskEXIT_CRITICAL(&s_at_mux);
+    char ip[16];
+    ip_texto(s_at.ip, ip);
+    autotune_conectar(s_at.sesion, s_at.ip, s_at.puerto, s_at.solo_datos);
+    sup_log(ahora, "autotune: sesion %lu, conectando con %s:%u (%s)", (unsigned long)s_at.sesion, ip,
+            (unsigned)s_at.puerto,
+            s_at.solo_datos ? "solo datos: una pasada, sin pedir ganancias" : "dos pasadas e inferencia");
+}
+
+/* Aviso de T_autotune. Los de otra sesion se descartan. */
+static void evento_autotune(const comando_t *c, int64_t ahora)
+{
+    if (!s_at.activa || c->seq != s_at.sesion) {
+        return;
+    }
+    switch ((at_evento_t)c->arg) {
+    case AT_EV_CONECTADO:
+        if (s_at.fase == AT_FASE_CONECTANDO) {
+            sup_log(ahora, "autotune: conectado con el servidor");
+            at_correr(ahora);
+        }
+        break;
+    case AT_EV_NO_CONECTO:
+        at_terminar(ahora, false,
+                    "no se pudo conectar (revise la IP, que el servidor este corriendo y el firewall de la PC)");
+        break;
+    case AT_EV_DATOS_LISTOS:
+        at_terminar(ahora, true, "datos enviados; sesion terminada");
+        break;
+    case AT_EV_FALLO: {
+        char t[96];
+        snprintf(t, sizeof(t), "fallo (%s)", autotune_texto_error((uint8_t)c->valor));
+        at_terminar(ahora, false, t);
+        break;
+    }
+    case AT_EV_GANANCIAS: {
+        at_respuesta_t r;
+        if (!autotune_resultado(s_at.sesion, &r)) {
+            at_terminar(ahora, false, "fallo (respuesta perdida)");
+            break;
+        }
+        int rueda = -1;
+        const bool ok = ganancias_seguras(&r, &rueda);
+        sup_log(ahora,
+                "autotune: respuesta %u del servidor (convergio %u): Kp %.4f/%.4f/%.4f, Ki %.5f/%.5f/%.5f, Kd "
+                "%.5f/%.5f/%.5f (R/L/B)",
+                (unsigned)r.iteracion, (unsigned)r.convergio, (double)r.kp[0], (double)r.kp[1], (double)r.kp[2],
+                (double)r.ki[0], (double)r.ki[1], (double)r.ki[2], (double)r.kd[0], (double)r.kd[1], (double)r.kd[2]);
+        if (ok) {
+            for (int m = 0; m < 3; m++) {
+                s_kp[m] = r.kp[m];
+                s_ki[m] = r.ki[m];
+                s_kd[m] = r.kd[m];
+            }
+            s_ver_ganancias++;
+            s_fuente_ganancias = 2;
+            publicar_ganancias();
+            sup_log(ahora, "autotune: ganancias aplicadas (version %lu)", (unsigned long)s_ver_ganancias);
+        } else {
+            sup_log(ahora,
+                    "autotune: ganancias rechazadas: la rueda %d sale del rango seguro (Kp %.1f a %.0f, Ki hasta "
+                    "%.3f, Kd hasta %.3f); siguen las de antes",
+                    rueda + 1, (double)KP_MIN[rueda], (double)KP_MAX[rueda], (double)KI_MAX[rueda],
+                    (double)KD_MAX[rueda]);
+        }
+        taskENTER_CRITICAL(&s_at_mux);
+        s_at.hay_resultado = true;
+        s_at.aceptadas = ok;
+        s_at.iteracion = r.iteracion;
+        s_at.convergio = r.convergio;
+        for (int m = 0; m < 3; m++) {
+            s_at.kp[m] = r.kp[m];
+            s_at.ki[m] = r.ki[m];
+            s_at.kd[m] = r.kd[m];
+        }
+        taskEXIT_CRITICAL(&s_at_mux);
+        if (r.convergio) {
+            at_terminar(ahora, true, "terminado");
+        } else {
+            s_at.pasada = 2;
+            at_fase(AT_FASE_PAUSA);
+            s_at_pausa_hasta_us = ahora + PAUSA_AUTOTUNE_US;
+        }
+        break;
+    }
+    }
+}
+
+/* Cada vuelta del lazo: la pausa entre pasadas y el modo sin sesion. */
+static void revisar_autotune(int64_t ahora)
+{
+    if (s_at.activa && s_at.fase == AT_FASE_PAUSA && ahora >= s_at_pausa_hasta_us) {
+        at_correr(ahora);
+    }
+    if (s_modo == MODO_AUTOTUNE && !s_at.activa) {
+        /* "modo autotune" sin servidor: no hay nada que correr */
+        modo_t despues = aplicar(EV_AUTOTUNE_FALLO, FALLA_NINGUNA, ahora);
+        sup_log(ahora, "autotune sin servidor: use 'autotune <IP de la PC>'; autotune -> %s", modos_nombre(despues));
+    }
+}
+
 static void procesar(const comando_t *c, int64_t ahora)
 {
     switch ((tipo_cmd_t)c->tipo) {
@@ -847,6 +1127,14 @@ static void procesar(const comando_t *c, int64_t ahora)
         break;
     case CMD_GANANCIAS:
         fijar_ganancias(c, ahora);
+        break;
+    case CMD_AUTOTUNE:
+        pedir_autotune(c, ahora);
+        break;
+    case CMD_AUTOTUNE_EVENTO:
+        if (c->origen == ORIGEN_AUTOTUNE) {
+            evento_autotune(c, ahora);
+        }
         break;
     }
 }
@@ -1099,6 +1387,7 @@ void tarea_supervisor(void *arg)
         revisar_medida(esp_timer_get_time());
         revisar_escalon(esp_timer_get_time());
         revisar_prueba_vigilancia(esp_timer_get_time());
+        revisar_autotune(esp_timer_get_time());
         if (encoders_hay() && esp_timer_get_time() >= s_proxima_cal_us) {
             encoders_calibrar(); /* reloj del ULP, cada 10 s */
             s_proxima_cal_us += CALIBRAR_ULP_US;
@@ -1187,4 +1476,11 @@ bool supervisor_params(parametros_t *p)
     *p = s_params;
     xSemaphoreGive(mx_params);
     return true;
+}
+
+void supervisor_autotune(supervisor_autotune_t *a)
+{
+    taskENTER_CRITICAL(&s_at_mux);
+    *a = s_at;
+    taskEXIT_CRITICAL(&s_at_mux);
 }

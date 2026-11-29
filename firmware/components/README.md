@@ -167,6 +167,8 @@ Los drivers de sensores como `AS5600`, `BNO055` o `VL53L1X` no llaman directamen
   * Gestiona la conexión de la placa ESP32-S3 a la red WiFi del laboratorio/cancha y abre sockets UDP no bloqueantes para recibir consignas de velocidad $(v_x, v_y, \omega)$ desde el servidor en Python y transmitir paquetes de telemetría (velocidades de rueda, PWM, IMU, errores PID) a alta frecuencia.
 * **`uart_console/`**:
   * Consola serial interactiva para enviar comandos de prueba, calibrar sensores o cambiar referencias de velocidad desde el monitor serial de ESP-IDF sin necesidad de conexión WiFi.
+* **`autotune_client/`** (Striker v3, P5b):
+  * Cliente TCP del servidor de autotuning (`python_server.py`, puerto 8888) con el protocolo binario de `telemetry.c` del banco, sin cambios: lotes de muestras de 64 B, pedido de inferencia y respuesta con las 9 ganancias. Los mensajes se prueban en la PC (`test/probar_en_pc.sh`).
 
 ---
 

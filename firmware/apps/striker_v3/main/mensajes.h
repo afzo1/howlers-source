@@ -16,8 +16,9 @@
 /* ---------------------------------------------------------------------- */
 
 typedef enum {
-    ORIGEN_RED = 0, /* datagrama UDP de la PC (T_net) */
-    ORIGEN_CONSOLA, /* comando escrito en la consola */
+    ORIGEN_RED = 0,  /* datagrama UDP de la PC (T_net) */
+    ORIGEN_CONSOLA,  /* comando escrito en la consola */
+    ORIGEN_AUTOTUNE, /* aviso de T_autotune (P5b) */
 } origen_t;
 
 typedef enum {
@@ -36,6 +37,12 @@ typedef enum {
                            rad/s, duracion_ms */
     CMD_GANANCIAS,      /* solo consola (P5a): ganancias del PID de una rueda;
                            arg = rueda (1..3) y f = Kp, Ki, Kd, o arg = 0: las del banco */
+    CMD_AUTOTUNE,       /* consola (P5b): sesion de autotuning con el servidor;
+                           ip_servidor (orden de la red), f[0] = escala de la
+                           trayectoria, arg = 1: solo datos (una pasada, sin
+                           pedir ganancias, para data_logger_server.py) */
+    CMD_AUTOTUNE_EVENTO, /* de T_autotune (P5b): arg = at_evento_t, seq = sesion,
+                            valor = codigo del error */
 } tipo_cmd_t;
 
 /* Simulaciones. "sensores" solo sin robot (segunda placa, como en P3b): con
@@ -63,7 +70,7 @@ typedef struct {
     uint16_t puerto; /* remitente (orden del host) */
     int16_t valor;   /* CMD_MOTOR: potencia en % con signo (negativa = atras) */
     uint32_t duracion_ms; /* CMD_MOTOR y CMD_ESCALON */
-    uint32_t reservado;
+    uint32_t ip_servidor; /* CMD_AUTOTUNE: IP del servidor, en el orden de la red */
     float f[3];      /* CMD_ESCALON: consigna; CMD_GANANCIAS: Kp, Ki, Kd */
 } comando_t; /* 48 B; el diseno permite hasta 64 B */
 
@@ -106,6 +113,9 @@ typedef struct {
 typedef enum {
     ORDEN_POTENCIA = 0, /* pct[] tal cual */
     ORDEN_VELOCIDAD,    /* PID de la rueda 'rueda' hacia consigna_rad_s */
+    ORDEN_AUTOTUNE,     /* P5b: trayectoria de excitacion del banco en las tres
+                           ruedas con sus PID; consigna_rad_s = escala (0,1..1)
+                           y la salida entre -limite_pct y +limite_pct */
 } tipo_orden_t;
 
 typedef struct {

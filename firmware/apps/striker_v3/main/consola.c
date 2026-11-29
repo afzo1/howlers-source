@@ -24,6 +24,7 @@
 #include "freertos/task.h"
 #include "sdkconfig.h"
 
+#include "autotune.h"
 #include "consola.h"
 #include "encoders.h"
 #include "imu.h"
@@ -641,6 +642,89 @@ static int cmd_red(int argc, char **argv)
     }
     printf("Telemetria: %lu tramas enviadas, %lu fallidas, %lu sin espacio en el buffer\n",
            (unsigned long)r.tel_enviadas, (unsigned long)r.tel_fallidas, (unsigned long)g_tel_sin_espacio);
+    return 0;
+}
+
+/* IP con puntos (a.b.c.d) a 32 bits en el orden de la red. */
+static bool leer_ip(const char *s, uint32_t *ip)
+{
+    unsigned a, b, c, d;
+    char resto;
+    if (sscanf(s, "%u.%u.%u.%u%c", &a, &b, &c, &d, &resto) != 4 || a > 255 || b > 255 || c > 255 || d > 255) {
+        return false;
+    }
+    *ip = (uint32_t)a | ((uint32_t)b << 8) | ((uint32_t)c << 16) | ((uint32_t)d << 24);
+    return *ip != 0;
+}
+
+static const char *texto_fase(uint8_t f)
+{
+    static const char *const FASE[] = {"sin sesion", "conectando", "recorriendo la trayectoria",
+                                       "esperando al servidor", "pausa entre pasadas"};
+    return f < 5 ? FASE[f] : "?";
+}
+
+/* autotune (P5b): sesion con el servidor de autotuning, o su estado. */
+static int cmd_autotune(int argc, char **argv)
+{
+    anotar_comando(argc, argv);
+    if (argc == 1) {
+        supervisor_autotune_t a;
+        supervisor_autotune(&a);
+        at_estado_t e;
+        autotune_estado(&e);
+        motores_autotune_t m;
+        motores_autotune(&m);
+        printf("Autotuning (P5b): trayectoria del banco de %.1f s; potencia de -%d a +%d %%; servidor en el puerto %d.\n",
+               (double)motores_duracion_autotune_ms() / 1000.0, motores_limite_autotune_pct(),
+               motores_limite_autotune_pct(), CONFIG_STRIKER_AUTOTUNE_PUERTO);
+        if (a.activa) {
+            printf("Sesion %lu: %s, pasada %u, escala %.2f, %s.\n", (unsigned long)a.sesion, texto_fase(a.fase),
+                   (unsigned)a.pasada, (double)a.escala, a.solo_datos ? "solo datos" : "con inferencia");
+        } else {
+            printf("Sin sesion en curso (ultima: %lu).\n", (unsigned long)a.sesion);
+        }
+        printf("Pasada en curso o ultima: %lu ms, tramo %u de 4; %lu muestras puestas, %lu perdidas.\n",
+               (unsigned long)m.ms, (unsigned)(m.tramo < 4 ? m.tramo + 1 : 4), (unsigned long)m.muestras,
+               (unsigned long)m.perdidas);
+        printf("Envio: %s; %lu lotes, %lu muestras, %lu pedidos de inferencia; ultimo error: %s.\n",
+               e.conectado ? "conectado" : "sin conexion", (unsigned long)e.lotes, (unsigned long)e.muestras,
+               (unsigned long)e.pedidos, autotune_texto_error(e.ultimo_error));
+        if (a.hay_resultado) {
+            printf("Ultima respuesta %u (convergio %u), %s: Kp %.4f/%.4f/%.4f, Ki %.5f/%.5f/%.5f, Kd %.5f/%.5f/%.5f.\n",
+                   (unsigned)a.iteracion, (unsigned)a.convergio, a.aceptadas ? "aplicada" : "rechazada",
+                   (double)a.kp[0], (double)a.kp[1], (double)a.kp[2], (double)a.ki[0], (double)a.ki[1],
+                   (double)a.ki[2], (double)a.kd[0], (double)a.kd[1], (double)a.kd[2]);
+        }
+        printf("Uso: autotune <IP de la PC> [escala] | autotune datos <IP de la PC> [escala] (escala de 0.1 a 1; "
+               "por defecto 1). 'parar' la corta.\n");
+        return 0;
+    }
+    int k = 1;
+    bool datos = false;
+    if (strcmp(argv[1], "datos") == 0) {
+        datos = true;
+        k = 2;
+    }
+    uint32_t ip = 0;
+    float escala = 1.0f;
+    if (argc < k + 1 || argc > k + 2 || !leer_ip(argv[k], &ip) || (argc == k + 2 && !leer_real(argv[k + 1], &escala))) {
+        printf("Uso: autotune | autotune <IP de la PC> [escala] | autotune datos <IP de la PC> [escala]   (escala "
+               "de 0.1 a 1; por defecto 1)\n");
+        return 1;
+    }
+    comando_t c = {
+        .tipo = (uint8_t)CMD_AUTOTUNE,
+        .origen = ORIGEN_CONSOLA,
+        .arg = datos ? 1 : 0,
+        .t_us = esp_timer_get_time(),
+        .ip_servidor = ip,
+    };
+    c.f[0] = escala;
+    if (!supervisor_enviar(&c)) {
+        printf("La cola de T_supervisor esta llena; intente de nuevo.\n");
+        return 1;
+    }
     return 0;
 }
 
@@ -1388,6 +1472,9 @@ void consola_iniciar(void)
          .help = "Ganancias del PID de cada rueda: pid | pid <1|2|3> <Kp> <Ki> <Kd> | pid inicial | pid banco",
          .func = cmd_pid},
         {.command = "volcar", .help = "Respuesta del ultimo escalon en CSV: volcar [paso_ms]", .func = cmd_volcar},
+        {.command = "autotune",
+         .help = "Autotuning con el servidor de la PC: autotune [datos] <IP de la PC> [escala]; sin nada, el estado",
+         .func = cmd_autotune},
     };
     for (size_t i = 0; i < sizeof(comandos) / sizeof(comandos[0]); i++) {
         ESP_ERROR_CHECK(esp_console_cmd_register(&comandos[i]));

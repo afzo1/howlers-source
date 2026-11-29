@@ -36,6 +36,13 @@ static bool IRAM_ATTR vacia(const orden_motor_t *o)
         const bool l_ok = (l == l) && l > 0.0f && l <= 100.0f;
         return o->rueda > 2 || !c_ok || !l_ok;
     }
+    if (o->tipo == ORDEN_AUTOTUNE) {
+        const float e = o->consigna_rad_s; /* escala de la trayectoria */
+        const float l = o->limite_pct;
+        const bool e_ok = (e == e) && e > 0.0f && e <= 1.0f;
+        const bool l_ok = (l == l) && l > 0.0f && l <= 100.0f;
+        return !e_ok || !l_ok;
+    }
     if (o->tipo != ORDEN_POTENCIA) {
         return true;
     }
