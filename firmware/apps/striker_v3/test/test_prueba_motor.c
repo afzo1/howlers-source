@@ -5,8 +5,11 @@
  * seguridad: la orden dura exactamente lo pedido, solo se aplica armado,
  * termina al desarmar y nunca se retoma, una orden nueva reemplaza a la vieja,
  * una vacia solo cancela, el corte de T_ctrl la termina, y el reloj puede dar
- * la vuelta (2^32 ms) sin problema.
+ * la vuelta (2^32 ms) sin problema. Ordenes de velocidad (P5a): las mismas
+ * reglas, la potencia en 0 (la pone el PID), el aviso de inicio, las mal
+ * formadas no se aplican y el fin por atasco.
  */
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -30,6 +33,19 @@ static orden_motor_t orden(uint32_t seq, int motor, float pct, uint32_t ms)
     if (motor >= 1 && motor <= 3) {
         o.pct[motor - 1] = pct;
     }
+    o.duracion_ms = ms;
+    return o;
+}
+
+static orden_motor_t orden_vel(uint32_t seq, int rueda, float consigna, uint32_t ms, float limite)
+{
+    orden_motor_t o;
+    memset(&o, 0, sizeof(o));
+    o.seq = seq;
+    o.tipo = ORDEN_VELOCIDAD;
+    o.rueda = (uint8_t)rueda;
+    o.consigna_rad_s = consigna;
+    o.limite_pct = limite;
     o.duracion_ms = ms;
     return o;
 }
@@ -149,6 +165,81 @@ int main(void)
         memset(&p, 0, sizeof(p));
         uint32_t t = 0;
         REVISAR(correr(&p, NULL, true, &t, 100) == 0 && p.aplicadas == 0);
+    }
+
+    /* 8. Orden de velocidad: dura lo pedido, avisa su inicio una sola vez y
+     * deja la potencia en 0 (la calcula el PID en T_ctrl). */
+    {
+        prueba_motor_t p;
+        memset(&p, 0, sizeof(p));
+        uint32_t t = 0;
+        orden_motor_t o = orden_vel(30, 2, -5.0f, 2000, 30.0f);
+        uint32_t activas = 0, inicios = 0;
+        for (int i = 0; i < 3000; i++) {
+            if (prueba_motor_paso(&p, &o, true, t++, pct)) {
+                activas++;
+                REVISAR(pct[0] == 0.0f && pct[1] == 0.0f && pct[2] == 0.0f);
+                REVISAR(p.tipo == ORDEN_VELOCIDAD && p.rueda == 2 && p.consigna_rad_s == -5.0f &&
+                        p.limite_pct == 30.0f);
+            }
+            if (p.recien) {
+                inicios++;
+            }
+        }
+        REVISAR(activas == 2000 && inicios == 1);
+        REVISAR(p.fin_seq == 30 && p.fin_motivo == PM_FIN_TIEMPO && !p.recien);
+    }
+
+    /* 9. Velocidad: desarmado se descarta; mal formadas o con consigna 0 no se
+     * aplican (solo cancelan); el atasco la termina. */
+    {
+        prueba_motor_t p;
+        memset(&p, 0, sizeof(p));
+        uint32_t t = 0;
+        orden_motor_t o = orden_vel(40, 0, 5.0f, 3000, 30.0f);
+        REVISAR(!prueba_motor_paso(&p, &o, false, t++, pct) && p.fin_motivo == PM_FIN_DESCARTADA);
+        orden_motor_t malas[] = {
+            orden_vel(41, 3, 5.0f, 3000, 30.0f),   /* rueda fuera de rango */
+            orden_vel(42, 0, 0.0f, 3000, 30.0f),   /* consigna 0 */
+            orden_vel(43, 0, 5.0f, 3000, 0.0f),    /* limite 0 */
+            orden_vel(44, 0, 5.0f, 3000, -10.0f),  /* limite negativo */
+            orden_vel(45, 0, 5.0f, 3000, 150.0f),  /* limite de mas de 100 % */
+            orden_vel(46, 0, NAN, 3000, 30.0f),    /* consigna no valida */
+            orden_vel(47, 0, 5.0f, 3000, NAN),     /* limite no valido */
+            orden_vel(48, 0, 5.0f, 0, 30.0f),      /* duracion 0 */
+        };
+        for (unsigned k = 0; k < sizeof(malas) / sizeof(malas[0]); k++) {
+            REVISAR(!prueba_motor_paso(&p, &malas[k], true, t++, pct));
+        }
+        orden_motor_t raro = orden(49, 1, 10.0f, 1000);
+        raro.tipo = 7; /* tipo desconocido */
+        REVISAR(!prueba_motor_paso(&p, &raro, true, t++, pct));
+        REVISAR(p.aplicadas == 0);
+
+        orden_motor_t v = orden_vel(50, 1, 8.0f, 3000, 30.0f);
+        REVISAR(prueba_motor_paso(&p, &v, true, t++, pct) && p.recien);
+        REVISAR(prueba_motor_paso(&p, &v, true, t++, pct) && !p.recien);
+        prueba_motor_terminar(&p, PM_FIN_ATASCO);
+        REVISAR(p.seq_activa == 0 && p.fin_seq == 50 && p.fin_motivo == PM_FIN_ATASCO);
+        REVISAR(p.terminadas[PM_FIN_ATASCO] == 1);
+        REVISAR(!prueba_motor_paso(&p, &v, true, t++, pct)); /* no se retoma */
+        prueba_motor_terminar(&p, PM_FIN_ATASCO);              /* sin orden: nada */
+        REVISAR(p.terminadas[PM_FIN_ATASCO] == 1);
+    }
+
+    /* 10. Una orden de velocidad reemplaza a una de potencia y al reves. */
+    {
+        prueba_motor_t p;
+        memset(&p, 0, sizeof(p));
+        uint32_t t = 0;
+        orden_motor_t a = orden(60, 1, 10.0f, 3000);
+        orden_motor_t v = orden_vel(61, 0, 5.0f, 3000, 30.0f);
+        orden_motor_t b = orden(62, 3, 12.0f, 3000);
+        REVISAR(prueba_motor_paso(&p, &a, true, t++, pct) && pct[0] == 10.0f);
+        REVISAR(prueba_motor_paso(&p, &v, true, t++, pct) && pct[0] == 0.0f && p.recien);
+        REVISAR(p.fin_seq == 60 && p.fin_motivo == PM_FIN_REEMPLAZADA);
+        REVISAR(prueba_motor_paso(&p, &b, true, t++, pct) && pct[2] == 12.0f && p.tipo == ORDEN_POTENCIA);
+        REVISAR(p.fin_seq == 61 && p.fin_motivo == PM_FIN_REEMPLAZADA);
     }
 
     if (g_fallas == 0) {

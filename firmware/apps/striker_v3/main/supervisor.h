@@ -53,6 +53,9 @@ typedef struct {
     uint16_t latido_ms;
     uint16_t plazo_enlace_ms;
     uint16_t periodo_sup_ms;
+    float kp[3], ki[3], kd[3];  /* P5a: ganancias del PID de cada rueda (R, L, B) */
+    uint32_t version_ganancias;
+    uint8_t fuente_ganancias;   /* 0 = banco, 1 = consola, 2 = autotuning (P5b) */
 } parametros_t;
 
 /* Cuerpo de T_supervisor; arg = su tarea_info_t (para medir sus tiempos). */

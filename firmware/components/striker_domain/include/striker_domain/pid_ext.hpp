@@ -16,7 +16,8 @@
 // cambiar las ganancias y no en cada paso, y reset() también borra u(n-2)
 // (pid_reset_block del banco lo deja).
 //
-// No usa ESP-IDF. En el ESP32-S3, update() queda en IRAM (lo llama T_ctrl).
+// No usa ESP-IDF. En el ESP32-S3, todos sus métodos quedan en IRAM: T_ctrl
+// llama a update() cada 1 ms y a los demás al empezar cada escalón.
 #pragma once
 
 #include "striker/control.hpp"

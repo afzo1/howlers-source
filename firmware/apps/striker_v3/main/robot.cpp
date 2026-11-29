@@ -59,6 +59,20 @@ extern const RobotConfig kRobotElegido = {
     .limits = {.max_duty_pct = static_cast<float>(CONFIG_STRIKER_MOTOR_MAX_PCT)},
 };
 
+// Ganancias del PID de cada rueda del banco de autotuning
+// (bench_pid_autotuning, main/include/control_main.h, PID_KP_R a PID_KD_B), en el
+// orden del banco: 0 = R, 1 = L, 2 = B. Son para la forma discreta de pid_ext
+// (striker_domain/pid_ext.hpp), con la medida filtrada como en el banco.
+extern const striker::WheelGains kGananciasBanco = {
+    .wheel = {{
+        {.kp = 2.4658f, .ki = 0.0019f, .kd = 0.0019f},  // derecho (R)
+        {.kp = 2.6909f, .ki = 0.0033f, .kd = 0.0021f},  // izquierdo (L)
+        {.kp = 2.8562f, .ki = 0.0023f, .kd = 0.0034f},  // trasero (B)
+    }},
+    .version = 1,
+    .source = 0,
+};
+
 static const char* const kNombresMotor[3] = {"derecho (R)", "izquierdo (L)", "trasero (B)"};
 
 const char* robot_nombre()
@@ -70,6 +84,9 @@ const char* robot_nombre()
 
 // Ninguno: variant Unknown. EscMotors::init() no toca ningún pin.
 extern const RobotConfig kRobotElegido = {};
+
+// Sin robot no hay PID que correr (las órdenes se rechazan).
+extern const striker::WheelGains kGananciasBanco = {};
 
 static const char* const kNombresMotor[3] = {"motor 1", "motor 2", "motor 3"};
 

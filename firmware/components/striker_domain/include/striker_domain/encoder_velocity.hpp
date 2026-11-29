@@ -5,12 +5,17 @@
 // mide el propio ULP con su contador de ciclos.
 //
 // Velocidad = diferencia de ángulo entre dos muestras ÷ tiempo entre ellas, con
-// el filtro de primer orden del banco de autotuning (v = 0,9·v + 0,1·medida a
-// 1 kHz; sensor_fusion.c de bench_pid_autotuning): así las ganancias y los
-// modelos entrenados con el banco siguen sirviendo. Dos diferencias con el
-// banco, ambas para robustez: el paso de 359° a 0° se desenvuelve en vez de
-// descartarse, y un salto imposible (una lectura mala del ADC) se ignora y su
-// tiempo se suma a la muestra siguiente.
+// el filtro de primer orden del banco de autotuning: v = 0,99·v + 0,01·medida a
+// 1 kHz (components/control/sensor_fusion/autotuning/sensor_fusion.c, que es el
+// que enlaza bench_pid_autotuning). Así las ganancias del banco y los modelos
+// entrenados con él siguen sirviendo: esa velocidad es la que el banco le da al
+// PID (antes de su segundo filtro, que va en T_ctrl) y la que envía al servidor
+// de autotuning. Hasta P4b se usaba β = 0,9, el de Striker 1 (v1_striker1), que
+// en el robot dejó de 0,30 a 0,74 rad/s RMS en reposo (D35). Dos diferencias
+// con el banco, ambas para robustez: el paso de 359° a 0° se desenvuelve en vez
+// de descartarse, y un salto imposible (una lectura mala del ADC) se ignora y
+// su tiempo se suma a la muestra siguiente. Con β = 0,99 la constante de tiempo
+// es de unos 100 ms: para la odometría conviene la diferencia de position_rad.
 //
 // No usa ESP-IDF: se compila y se prueba en la PC (test/prueba_encoder_velocity.cpp).
 // En el ESP32-S3, update() queda en IRAM (lo llama el lazo de T_ctrl).
@@ -37,7 +42,7 @@ public:
         PerWheel<EncoderRange> range{};        ///< mV de 0 y 360 grados de cada AS5600
         PerWheel<std::int8_t> sign{{1, 1, 1}}; ///< +1 si el ángulo sube con la rueda hacia adelante
         float gear_ratio{1.0f};                ///< vueltas del encoder por vuelta de rueda
-        float beta{0.9f};                      ///< filtro: v = beta·v + (1 - beta)·medida
+        float beta{0.99f};                     ///< filtro: v = beta·v + (1 - beta)·medida (el del banco)
         float max_step_rad{0.5f};              ///< salto mayor entre dos muestras: lectura mala
         std::uint8_t max_rejected{5};          ///< rechazos seguidos antes de resincronizar
     };

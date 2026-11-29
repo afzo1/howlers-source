@@ -31,6 +31,11 @@ typedef enum {
                            arg = motor (1..3), valor = % con signo, duracion_ms */
     CMD_PRUEBA_VIGILANCIA, /* solo consola (P4b): T_ctrl deja de latir y el aviso
                               del ULP no se confirma: el ULP reinicia el chip */
+    CMD_ESCALON,        /* solo consola (P5a): escalon de velocidad con el PID en
+                           Calibracion; arg = rueda (1..3), f[0] = consigna en
+                           rad/s, duracion_ms */
+    CMD_GANANCIAS,      /* solo consola (P5a): ganancias del PID de una rueda;
+                           arg = rueda (1..3) y f = Kp, Ki, Kd, o arg = 0: las del banco */
 } tipo_cmd_t;
 
 /* Simulaciones. "sensores" solo sin robot (segunda placa, como en P3b): con
@@ -57,9 +62,10 @@ typedef struct {
     uint32_t ip;     /* remitente (orden de red), solo ORIGEN_RED */
     uint16_t puerto; /* remitente (orden del host) */
     int16_t valor;   /* CMD_MOTOR: potencia en % con signo (negativa = atras) */
-    uint32_t duracion_ms; /* CMD_MOTOR */
+    uint32_t duracion_ms; /* CMD_MOTOR y CMD_ESCALON */
     uint32_t reservado;
-} comando_t; /* 32 B; el diseno permite hasta 64 B */
+    float f[3];      /* CMD_ESCALON: consigna; CMD_GANANCIAS: Kp, Ki, Kd */
+} comando_t; /* 48 B; el diseno permite hasta 64 B */
 
 /* ---------------------------------------------------------------------- */
 /* Fallas                                                                  */
@@ -95,11 +101,23 @@ typedef struct {
 /* mb_motor_test: T_supervisor -> T_ctrl (P4a, no estaba en la tabla 3.4).
  * Orden de prueba de motores del modo Calibracion. T_ctrl la aplica una sola
  * vez: desde que la ve hasta que se cumple la duracion, llega otra orden o se
- * sale del modo armado; despues nunca la retoma. 20 B. */
+ * sale del modo armado; despues nunca la retoma. Dos tipos: potencia fija por
+ * motor (P4a) o velocidad de una rueda con su PID (escalon de P5a). 32 B. */
+typedef enum {
+    ORDEN_POTENCIA = 0, /* pct[] tal cual */
+    ORDEN_VELOCIDAD,    /* PID de la rueda 'rueda' hacia consigna_rad_s */
+} tipo_orden_t;
+
 typedef struct {
-    float pct[3];         /* potencia con signo de cada motor (R, L, B), ya limitada */
+    float pct[3];         /* ORDEN_POTENCIA: potencia con signo de cada motor (R, L, B), ya limitada */
     uint32_t seq;         /* sube con cada orden */
     uint32_t duracion_ms; /* 0 = cancelar lo que haya */
+    uint8_t tipo;         /* tipo_orden_t */
+    uint8_t rueda;        /* ORDEN_VELOCIDAD: 0 = R, 1 = L, 2 = B */
+    uint16_t reservado;
+    float consigna_rad_s; /* ORDEN_VELOCIDAD; 0 = cancelar, como pct en 0 */
+    float limite_pct;     /* ORDEN_VELOCIDAD: la salida del PID queda entre 0 y
+                             +limite (consigna positiva) o entre -limite y 0 */
 } orden_motor_t;
 
 /* mbuf_telemetry: T_nav -> T_telemetry. En P3b la pose va en cero: el
@@ -160,4 +178,4 @@ typedef struct {
 MENSAJES_ASSERT(sizeof(comando_t) <= 64, "comando_t: hasta 64 B (tabla 3.4)");
 MENSAJES_ASSERT(sizeof(orden_ctrl_t) == 32, "orden_ctrl_t: 32 B (tabla 3.4)");
 MENSAJES_ASSERT(sizeof(consigna_ruedas_t) == 24, "consigna_ruedas_t: 24 B (tabla 3.4)");
-MENSAJES_ASSERT(sizeof(orden_motor_t) == 20, "orden_motor_t: 20 B");
+MENSAJES_ASSERT(sizeof(orden_motor_t) == 32, "orden_motor_t: 32 B");

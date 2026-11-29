@@ -7,9 +7,14 @@
 #pragma once
 
 #include "striker/robot_config.hpp"
+#include "striker/types.hpp"
 
 /// RobotConfig del robot elegido (variant Unknown si es "ninguno").
 extern const striker::RobotConfig kRobotElegido;
+
+/// Ganancias por defecto del PID de cada rueda (R, L, B): las del banco de
+/// autotuning para Striker 1 (P5a); en cero sin robot.
+extern const striker::WheelGains kGananciasBanco;
 
 /// Nombre corto del robot: "ninguno" o "Striker 1".
 const char* robot_nombre();

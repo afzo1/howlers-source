@@ -1,13 +1,16 @@
 /*
- * Striker v3 - motores para el codigo en C (P4a).
+ * Striker v3 - motores para el codigo en C (P4a y P5a).
  *
  * Envuelve el objeto EscMotors (striker::IMotors, componente bldc_pwm) del
- * robot elegido en menuconfig y la logica de las ordenes de prueba
- * (prueba_motor.h). Quien llama que:
+ * robot elegido en menuconfig, la logica de las ordenes de prueba
+ * (prueba_motor.h) y, desde P5a, el PID de cada rueda (striker::PidExt) con
+ * su medida y el registro del escalon. Quien llama que:
  *   T_ctrl:       motores_iniciar() antes del gptimer; motores_ciclo() en cada
- *                 activacion; motores_parar() si pierde activaciones.
- *   T_supervisor: motores_armar() y motores_desarmar() al cambiar de modo.
- *   Consola:      motores_estado().
+ *                 activacion, despues de encoders_ciclo(); motores_parar() si
+ *                 pierde activaciones.
+ *   T_supervisor: motores_armar() y motores_desarmar() al cambiar de modo;
+ *                 motores_publicar_ganancias(); motores_metricas().
+ *   Consola:      motores_estado(), motores_registro(), motores_muestra().
  * Sin robot elegido no se toca ningun pin y las ordenes se rechazan.
  */
 #pragma once
@@ -15,6 +18,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "escalon.h"
 #include "prueba_motor.h"
 
 #ifdef __cplusplus
@@ -39,7 +43,8 @@ void motores_desarmar(void);
 bool motores_armados(void);
 
 /* T_ctrl (IRAM): aplica la orden de prueba vigente o la parada. ahora_ms es el
- * reloj de T_ctrl (activaciones + perdidas). */
+ * reloj de T_ctrl (activaciones + perdidas). Con una orden de velocidad corre
+ * el PID de su rueda con la medida filtrada como en el banco. */
 void motores_ciclo(uint32_t ahora_ms);
 /* T_ctrl (IRAM): parada y fin de la orden activa (activaciones perdidas). */
 void motores_parar(void);
@@ -78,16 +83,56 @@ typedef struct {
         uint16_t sentido_us;
     } motor[3];
     uint32_t seq_activa;
+    uint8_t tipo_activa;     /* tipo_orden_t */
+    uint8_t rueda_activa;    /* ORDEN_VELOCIDAD */
     float pct_activa[3];
+    float consigna_activa;   /* ORDEN_VELOCIDAD, rad/s */
     uint32_t restante_ms;
     uint32_t aplicadas;
-    uint32_t terminadas[PM_FIN_CORTADA + 1];
+    uint32_t terminadas[PM_FIN_N];
 } motores_estado_t;
 
 void motores_estado(motores_estado_t *e);
 
 /* Texto corto del motivo: "tiempo cumplido", "salida del modo armado", ... */
 const char *motores_texto_fin(uint8_t motivo);
+
+/* ---------------------------------------------------------------------- */
+/* PID de rueda (P5a)                                                      */
+/* ---------------------------------------------------------------------- */
+
+/* Ganancias del banco para el robot elegido (rueda 0..2). */
+void motores_ganancias_banco(int i, float *kp, float *ki, float *kd);
+/* Rango que acepta T_supervisor (y el autotuning en P5b): finitas, Kp de 0 a
+ * 20 y Ki y Kd de 0 a 0,5. */
+bool motores_ganancias_validas(float kp, float ki, float kd);
+/* T_supervisor: pone las ganancias de las tres ruedas en mb_gains. T_ctrl las
+ * toma al empezar cada orden de velocidad, nunca a mitad de una. */
+void motores_publicar_ganancias(const float kp[3], const float ki[3], const float kd[3], uint32_t version,
+                                uint8_t fuente);
+
+/* Registro de la ultima orden de velocidad: T_ctrl guarda, una vez por ms, la
+ * medida que vio el PID y su salida (hasta motores_limite_ms() muestras). */
+#define MOTORES_REG_ESCALA 0.01f /* las muestras van en centesimas de rad/s y de % */
+typedef struct {
+    uint32_t seq;          /* orden registrada (0 = ninguna todavia) */
+    uint32_t version;      /* sube con cada registro nuevo */
+    bool completo;         /* la orden ya termino */
+    uint8_t motivo;        /* pm_fin_t con que termino */
+    uint8_t rueda;         /* 0..2 */
+    float consigna_rad_s;
+    float limite_pct;
+    float kp, ki, kd;      /* ganancias con que corrio */
+    uint32_t n;            /* muestras (ms) */
+} motores_registro_t;
+
+/* Copia coherente de la cabecera. false si nunca hubo una orden de velocidad. */
+bool motores_registro(motores_registro_t *r);
+/* T_supervisor, cuando termina la orden seq: su cabecera y sus metricas.
+ * false si el registro es de otra orden, no ha terminado o es muy corto. */
+bool motores_metricas(uint32_t seq, motores_registro_t *r, escalon_metricas_t *m);
+/* Consola: muestra i del registro 'version'. false si ya cambio o i >= n. */
+bool motores_muestra(uint32_t version, uint32_t i, float *medida_rad_s, float *salida_pct);
 
 #ifdef __cplusplus
 }

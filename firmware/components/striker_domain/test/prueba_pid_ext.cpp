@@ -170,11 +170,55 @@ void pruebaArgumentos()
 
 }  // namespace
 
+// Qué hace la forma discreta con las ganancias (README de striker_v3, P5a):
+// con un error constante e, la salida salta a ~Kp·e y después sube cada paso
+// (2 + βTs)·Ki/β + 4·Kd/Ts por e (= 6·Ki + 4·Kd con β = 0,4 y Ts = 1): Ki y Kd
+// suman acción integral. Y a la frecuencia más alta (error que alterna de
+// signo) la ganancia es ~Kp: Kd no da acción derivativa.
+void pruebaQueHacenLasGanancias()
+{
+    const striker::PidGains bancos[3] = {{2.4658f, 0.0019f, 0.0019f}, {2.6909f, 0.0033f, 0.0021f},
+                                         {2.8562f, 0.0023f, 0.0034f}};
+    for (const striker::PidGains& g : bancos) {
+        striker::PidExt pid;
+        pid.configure(0.001f, -1e6f, 1e6f);
+        pid.setGains(g);
+        pid.reset();
+        const float e = 1.0f;
+        const float u0 = pid.update(e, 0.0f);
+        REVISAR(std::fabs(u0 - g.kp) < 0.01f * g.kp, "salto inicial ~Kp·e (%.4f frente a %.4f)", (double)u0,
+                (double)g.kp);
+        float antes = u0;
+        float pendiente = 0.0f;
+        for (int k = 1; k <= 200; k++) {
+            const float u = pid.update(e, 0.0f);
+            pendiente = u - antes;
+            antes = u;
+        }
+        const float esperada = 6.0f * g.ki + 4.0f * g.kd;
+        REVISAR(std::fabs(pendiente - esperada) < 1e-3f * esperada + 1e-6f,
+                "integral por paso %.6f, esperada 6·Ki + 4·Kd = %.6f", (double)pendiente, (double)esperada);
+
+        pid.reset();
+        float u = 0.0f;
+        for (int k = 0; k < 400; k++) {
+            u = pid.update((k & 1) ? -1.0f : 1.0f, 0.0f);
+        }
+        // Tras el transitorio, la salida alterna con amplitud ~Kp (más la deriva
+        // de la parte integral, pequeña con este error de media cero).
+        const float u2 = pid.update(1.0f, 0.0f);
+        const float amplitud = 0.5f * std::fabs(u2 - u);
+        REVISAR(std::fabs(amplitud - g.kp) < 0.01f * g.kp, "ganancia a alta frecuencia ~Kp (%.4f frente a %.4f)",
+                (double)amplitud, (double)g.kp);
+    }
+}
+
 int main()
 {
     pruebaIgualAlBanco();
     pruebaSaturacionYReset();
     pruebaArgumentos();
+    pruebaQueHacenLasGanancias();
     if (s_fallas) {
         std::printf("pid_ext: %d de %d revisiones FALLARON\n", s_fallas, s_revisiones);
         return 1;

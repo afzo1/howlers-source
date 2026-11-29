@@ -169,9 +169,10 @@ static void IRAM_ATTR __attribute__((noinline)) lazo_ctrl(void)
         }
 
         /* Trabajo del lazo. P4b: latido para el vigilante del ULP y la ultima
-         * ronda de los encoders (angulos y velocidades). P4a: la orden de
-         * prueba de motores o la parada. El PID llega con P5a. Antes, la
-         * carga sintetica opcional del comando carga_ctrl. */
+         * ronda de los encoders (angulos y velocidades). P4a y P5a: la orden
+         * de prueba de motores (potencia fija, o velocidad con el PID de la
+         * rueda) o la parada. Antes, la carga sintetica opcional del comando
+         * carga_ctrl. */
         uint32_t carga = g_carga_ciclos;
         if (carga) {
             while ((esp_cpu_get_cycle_count() - c0) < carga) {

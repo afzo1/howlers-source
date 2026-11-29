@@ -1,17 +1,30 @@
-// Striker v3 - motores para el código en C (P4a). Ver motores.h.
+// Striker v3 - motores para el código en C (P4a y P5a). Ver motores.h.
 //
 // Raíz de composición de los motores: crea el objeto EscMotors del robot
-// elegido (robot.cpp) y lo usa a través de su tipo concreto (clase final), así
-// que las llamadas del lazo de T_ctrl son directas y quedan en IRAM.
+// elegido (robot.cpp) y los PID de rueda (striker::PidExt), y los usa a través
+// de su tipo concreto (clases final), así que las llamadas del lazo de T_ctrl
+// son directas y quedan en IRAM.
+//
+// PID de rueda (P5a, D35). La medida es la del banco de autotuning: la
+// velocidad de EncoderVelocity (filtro de 0,99) pasa por un segundo filtro de
+// primer orden de 10 Hz (bench_pid_autotuning, control_main.c, vTaskControl), y
+// el PID es la forma discreta de pid_ext con Ts = 1 ms. Diferencias con el
+// banco, todas de seguridad: la salida queda entre 0 y +límite (o entre
+// -límite y 0) en vez de ±80 %, así que una rueda nunca cambia de sentido
+// durante un escalón; la orden dura lo pedido (≤ 5 s); y si la rueda no sigue
+// la consigna con la salida en el límite durante 500 ms, se detiene.
 #include "motores.h"
 
+#include <cmath>
 #include <cstring>
 
+#include "encoders.h"
 #include "esc_motors.hpp"
 #include "esp_attr.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "sdkconfig.h"
+#include "striker_domain/pid_ext.hpp"
 
 #include "primitivas.h"
 #include "robot.hpp"
@@ -24,6 +37,33 @@ striker::EscMotors s_motores{kRobotElegido};
 bool s_inicio_ok = true;
 Status s_error = Status::Ok;
 
+// --- PID de rueda (P5a). Solo T_ctrl toca esto, salvo donde se dice. ---
+// exp(-2π · 10 Hz · 1 ms): el segundo filtro del banco (control_main.c, con
+// PI = 3,14159 como allí).
+constexpr float kBetaPid = 0.93910146f;
+constexpr float kPeriodoS = 0.001f;  // Ts = 1 ms, como SAMPLE_TIME del banco
+constexpr float kLimiteMax = static_cast<float>(CONFIG_STRIKER_MOTOR_MAX_PCT);
+constexpr std::uint32_t kAtascoMs = 500;  // salida en el límite y rueda por debajo
+constexpr float kAtascoFraccion = 0.2f;   // del 20 % de la consigna: se detiene
+constexpr std::uint32_t kRegMax = CONFIG_STRIKER_MOTOR_MAX_MS;  // una muestra por ms
+constexpr float kKpMax = 20.0f;
+constexpr float kKiMax = 0.5f;
+constexpr float kKdMax = 0.5f;
+
+striker::PidExt s_pid[3];
+float s_medida[3];                // velocidad que ve el PID (rad/s)
+striker::WheelGains s_ganancias;  // las que usa T_ctrl (se toman de mb_gains)
+std::uint32_t s_atasco_ms = 0;
+
+// Registro del último escalón: lo escribe T_ctrl; la cabecera se copia con un
+// seqlock (s_reg_seq impar mientras T_ctrl la cambia). En RAM interna (20 KB
+// con 5 s), como todo lo que toca el lazo.
+std::int16_t s_reg_med[kRegMax];
+std::int16_t s_reg_sal[kRegMax];
+motores_registro_t s_reg{};
+volatile std::uint32_t s_reg_seq = 0;
+bool s_reg_abierto = false;
+
 // Estado de las órdenes de prueba: lo escribe solo T_ctrl. La consola lo copia
 // con un seqlock (s_prueba_seq impar mientras T_ctrl lo cambia).
 prueba_motor_t s_prueba;
@@ -35,6 +75,118 @@ void IRAM_ATTR publicar()
 {
     s_activa = s_prueba.seq_activa;
     s_fin = ((s_prueba.fin_seq & 0xFFFFFFu) << 8) | s_prueba.fin_motivo;
+}
+
+void IRAM_ATTR regAbrir()
+{
+    s_reg_seq = s_reg_seq + 1;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+}
+
+void IRAM_ATTR regCerrar()
+{
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    s_reg_seq = s_reg_seq + 1;
+}
+
+// Centésimas en 16 bits, con saturación (±327 rad/s o %).
+std::int16_t IRAM_ATTR centesimas(float x)
+{
+    float c = x * 100.0f;
+    if (!(c == c)) {
+        c = 0.0f;  // NaN
+    }
+    c = (c > 32767.0f) ? 32767.0f : c;
+    c = (c < -32767.0f) ? -32767.0f : c;
+    return static_cast<std::int16_t>(c + ((c >= 0.0f) ? 0.5f : -0.5f));
+}
+
+void IRAM_ATTR registroIniciar(const striker::PidGains& g, float lim)
+{
+    regAbrir();
+    s_reg.seq = s_prueba.seq_activa;
+    s_reg.version = s_reg.version + 1;
+    s_reg.completo = false;
+    s_reg.motivo = PM_FIN_NINGUNO;
+    s_reg.rueda = s_prueba.rueda;
+    s_reg.consigna_rad_s = s_prueba.consigna_rad_s;
+    s_reg.limite_pct = lim;
+    s_reg.kp = g.kp;
+    s_reg.ki = g.ki;
+    s_reg.kd = g.kd;
+    s_reg.n = 0;
+    regCerrar();
+    s_reg_abierto = true;
+}
+
+void IRAM_ATTR registroAnotar(float y, float u)
+{
+    const std::uint32_t n = s_reg.n;
+    if (n >= kRegMax) {
+        return;
+    }
+    s_reg_med[n] = centesimas(y);
+    s_reg_sal[n] = centesimas(u);
+    regAbrir();
+    s_reg.n = n + 1;
+    regCerrar();
+}
+
+// Si la orden registrada ya no es la activa, el registro queda completo.
+void IRAM_ATTR registroCerrarSiTermino()
+{
+    if (!s_reg_abierto || s_prueba.seq_activa == s_reg.seq) {
+        return;
+    }
+    regAbrir();
+    s_reg.completo = true;
+    s_reg.motivo = (s_prueba.fin_seq == s_reg.seq) ? s_prueba.fin_motivo : static_cast<std::uint8_t>(PM_FIN_REEMPLAZADA);
+    regCerrar();
+    s_reg_abierto = false;
+}
+
+// Un paso del PID de la orden de velocidad activa. Devuelve la potencia de su
+// rueda (0 si la orden se detuvo aquí).
+float IRAM_ATTR pasoVelocidad()
+{
+    const std::size_t i = s_prueba.rueda;  // 0..2: prueba_motor descarta las demás
+    const float r = s_prueba.consigna_rad_s;
+    float lim = s_prueba.limite_pct;
+    lim = (lim < kLimiteMax) ? lim : kLimiteMax;
+    striker::PidExt& pid = s_pid[i];
+    if (s_prueba.recien) {
+        // Ganancias vigentes: se aplican solo aquí, con el PID detenido.
+        striker::WheelGains g;
+        if (xQueuePeek(mb_gains, &g, 0) == pdTRUE) {
+            s_ganancias = g;
+        }
+        const striker::PidGains& k = s_ganancias.wheel[i];
+        const bool ok = pid.setGains(k) == Status::Ok &&
+                        pid.configure(kPeriodoS, (r > 0.0f) ? 0.0f : -lim, (r > 0.0f) ? lim : 0.0f) == Status::Ok;
+        if (!ok) {
+            prueba_motor_terminar(&s_prueba, PM_FIN_CORTADA);
+            return 0.0f;
+        }
+        pid.reset();
+        s_atasco_ms = 0;
+        registroIniciar(k, lim);
+    }
+    const float y = s_medida[i];
+    const float u = pid.update(r, y);
+    // En el sentido de la consigna, sin dividir: una rueda al revés también cuenta.
+    const float y_s = (r > 0.0f) ? y : -y;
+    const float r_s = (r > 0.0f) ? r : -r;
+    if (std::fabs(u) >= lim - 0.001f && y_s < kAtascoFraccion * r_s) {
+        if (++s_atasco_ms >= kAtascoMs) {
+            registroAnotar(y, 0.0f);
+            prueba_motor_terminar(&s_prueba, PM_FIN_ATASCO);
+            return 0.0f;
+        }
+    } else {
+        s_atasco_ms = 0;
+    }
+    registroAnotar(y, u);
+    return u;
 }
 
 const char* textoStatus(Status st)
@@ -72,6 +224,7 @@ extern "C" const char* motores_nombre(int i)
 
 extern "C" bool motores_iniciar(void)
 {
+    s_ganancias = kGananciasBanco;  // hasta que T_supervisor publique en mb_gains
     if (!motores_hay_robot()) {
         s_inicio_ok = true;  // nada que configurar: ningún pin se toca
         return true;
@@ -113,6 +266,13 @@ extern "C" bool motores_armados(void)
 
 extern "C" void IRAM_ATTR motores_ciclo(std::uint32_t ahora_ms)
 {
+    // Medida del PID: segundo filtro del banco, siempre, para que al empezar
+    // un escalón ya esté al día.
+    float v[3];
+    encoders_velocidades(v);
+    for (int i = 0; i < 3; i++) {
+        s_medida[i] = kBetaPid * s_medida[i] + (1.0f - kBetaPid) * v[i];
+    }
     if (!s_motores.ready()) {
         return;
     }
@@ -121,10 +281,15 @@ extern "C" void IRAM_ATTR motores_ciclo(std::uint32_t ahora_ms)
     float pct[3];
     s_prueba_seq = s_prueba_seq + 1;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    prueba_motor_paso(&s_prueba, hay ? &orden : nullptr, s_motores.armed(), ahora_ms, pct);
+    const bool activa = prueba_motor_paso(&s_prueba, hay ? &orden : nullptr, s_motores.armed(), ahora_ms, pct);
+    registroCerrarSiTermino();  // la anterior terminó o la reemplazó esta
+    if (activa && s_prueba.tipo == ORDEN_VELOCIDAD) {
+        pct[s_prueba.rueda] = pasoVelocidad();
+        registroCerrarSiTermino();  // se detuvo en este paso
+    }
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     s_prueba_seq = s_prueba_seq + 1;
-    publicar();
+    publicar();  // después del registro: quien ve el fin ya lo encuentra completo
 
     striker::MotorCommand cmd;
     cmd.duty_pct[0] = pct[0];
@@ -139,6 +304,7 @@ extern "C" void IRAM_ATTR motores_parar(void)
     s_prueba_seq = s_prueba_seq + 1;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     prueba_motor_cortar(&s_prueba);
+    registroCerrarSiTermino();
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     s_prueba_seq = s_prueba_seq + 1;
     publicar();
@@ -215,6 +381,9 @@ extern "C" void motores_estado(motores_estado_t* e)
         s2 = s_prueba_seq;
     } while (s1 != s2 || (s1 & 1u));
     e->seq_activa = copia.seq_activa;
+    e->tipo_activa = copia.tipo;
+    e->rueda_activa = copia.rueda;
+    e->consigna_activa = copia.seq_activa ? copia.consigna_rad_s : 0.0f;
     for (int i = 0; i < 3; i++) {
         e->pct_activa[i] = copia.seq_activa ? copia.pct[i] : 0.0f;
     }
@@ -235,8 +404,84 @@ extern "C" const char* motores_texto_fin(std::uint8_t motivo)
     case PM_FIN_DESCARTADA:
         return "descartada: llego con los motores desarmados";
     case PM_FIN_CORTADA:
-        return "detenido por T_ctrl (activaciones perdidas)";
+        return "detenido por T_ctrl (activaciones perdidas o ULP perdido)";
+    case PM_FIN_ATASCO:
+        return "detenido: la rueda no seguia la consigna con la salida al limite (frenada o encoder)";
     default:
         return "";
     }
+}
+
+extern "C" void motores_ganancias_banco(int i, float* kp, float* ki, float* kd)
+{
+    const striker::PidGains& g = kGananciasBanco.wheel[static_cast<std::size_t>(i)];
+    *kp = g.kp;
+    *ki = g.ki;
+    *kd = g.kd;
+}
+
+extern "C" bool motores_ganancias_validas(float kp, float ki, float kd)
+{
+    return std::isfinite(kp) && std::isfinite(ki) && std::isfinite(kd) && kp >= 0.0f && kp <= kKpMax &&
+           ki >= 0.0f && ki <= kKiMax && kd >= 0.0f && kd <= kKdMax;
+}
+
+extern "C" void motores_publicar_ganancias(const float kp[3], const float ki[3], const float kd[3],
+                                           std::uint32_t version, std::uint8_t fuente)
+{
+    striker::WheelGains g{};
+    for (std::size_t i = 0; i < 3; i++) {
+        g.wheel[i].kp = kp[i];
+        g.wheel[i].ki = ki[i];
+        g.wheel[i].kd = kd[i];
+    }
+    g.version = version;
+    g.source = fuente;
+    xQueueOverwrite(mb_gains, &g);
+}
+
+extern "C" bool motores_registro(motores_registro_t* r)
+{
+    std::uint32_t a;
+    std::uint32_t b;
+    do {
+        a = s_reg_seq;
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        std::memcpy(r, &s_reg, sizeof(*r));
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        b = s_reg_seq;
+    } while (a != b || (a & 1u));
+    return r->seq != 0;
+}
+
+extern "C" bool motores_metricas(std::uint32_t seq, motores_registro_t* r, escalon_metricas_t* m)
+{
+    if (!motores_registro(r) || r->seq != seq || !r->completo) {
+        return false;
+    }
+    const bool ok =
+        escalon_metricas(s_reg_med, s_reg_sal, r->n, MOTORES_REG_ESCALA, r->consigna_rad_s, r->limite_pct, m);
+    motores_registro_t despues;
+    motores_registro(&despues);
+    return ok && despues.version == r->version;  // nadie empezó otro mientras tanto
+}
+
+extern "C" bool motores_muestra(std::uint32_t version, std::uint32_t i, float* medida_rad_s, float* salida_pct)
+{
+    motores_registro_t a;
+    motores_registro(&a);
+    if (a.version != version || i >= a.n) {
+        return false;
+    }
+    const std::int16_t y = s_reg_med[i];
+    const std::int16_t u = s_reg_sal[i];
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    motores_registro_t b;
+    motores_registro(&b);
+    if (b.version != version) {
+        return false;
+    }
+    *medida_rad_s = static_cast<float>(y) * MOTORES_REG_ESCALA;
+    *salida_pct = static_cast<float>(u) * MOTORES_REG_ESCALA;
+    return true;
 }

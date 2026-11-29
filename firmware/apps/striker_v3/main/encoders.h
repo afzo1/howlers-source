@@ -40,6 +40,11 @@ const ulp_enc_previo_t *encoders_previo(void);
 void encoders_latido(void);
 bool encoders_ciclo(uint32_t ahora_ms, uint32_t seq_orden, uint32_t restante_ms);
 
+/* T_ctrl (IRAM), despues de encoders_ciclo: velocidad filtrada de cada rueda
+ * en rad/s (la que le da el banco al PID antes de su segundo filtro). Sin
+ * robot: 0. */
+void encoders_velocidades(float v[ENC_N]);
+
 /* Rondas frescas (sin UlpLost). Sin robot: false. */
 bool encoders_ok(void);
 

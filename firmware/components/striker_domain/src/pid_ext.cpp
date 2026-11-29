@@ -5,7 +5,7 @@
 
 namespace striker {
 
-void PidExt::recompute() noexcept
+STRIKER_LAZO_PID void PidExt::recompute() noexcept
 {
     // Las mismas operaciones, en el mismo orden, que pid_calc_discrete del banco:
     // así los cocientes salen con los mismos bits.
@@ -27,7 +27,7 @@ void PidExt::recompute() noexcept
     d2_ = a2 / a0;
 }
 
-Status PidExt::configure(float period_s, float out_min, float out_max) noexcept
+STRIKER_LAZO_PID Status PidExt::configure(float period_s, float out_min, float out_max) noexcept
 {
     if (!(period_s > 0.0f) || !std::isfinite(period_s) || !std::isfinite(out_min) || !std::isfinite(out_max) ||
         !(out_min < out_max)) {
@@ -40,7 +40,7 @@ Status PidExt::configure(float period_s, float out_min, float out_max) noexcept
     return Status::Ok;
 }
 
-Status PidExt::setGains(const PidGains& gains) noexcept
+STRIKER_LAZO_PID Status PidExt::setGains(const PidGains& gains) noexcept
 {
     if (!std::isfinite(gains.kp) || !std::isfinite(gains.ki) || !std::isfinite(gains.kd) || gains.kp < 0.0f ||
         gains.ki < 0.0f || gains.kd < 0.0f) {
@@ -51,7 +51,7 @@ Status PidExt::setGains(const PidGains& gains) noexcept
     return Status::Ok;
 }
 
-void PidExt::reset() noexcept
+STRIKER_LAZO_PID void PidExt::reset() noexcept
 {
     e1_ = 0.0f;
     e2_ = 0.0f;

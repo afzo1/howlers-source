@@ -285,6 +285,13 @@ extern "C" bool IRAM_ATTR encoders_ciclo(std::uint32_t ahora_ms, std::uint32_t s
     return se_perdio;
 }
 
+extern "C" void IRAM_ATTR encoders_velocidades(float v[ENC_N])
+{
+    for (int i = 0; i < ENC_N; i++) {
+        v[i] = (s_hay && s_inicio_ok) ? s_est.wheel(static_cast<std::size_t>(i)).velocity_rad_s : 0.0f;
+    }
+}
+
 extern "C" bool encoders_ok(void)
 {
     return s_hay && s_inicio_ok && s_ok;

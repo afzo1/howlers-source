@@ -1,5 +1,5 @@
 /*
- * Striker v3 - ordenes de prueba de motor del modo Calibracion (P4a).
+ * Striker v3 - ordenes de prueba de motor del modo Calibracion (P4a y P5a).
  * Ver prueba_motor.h. Todo en IRAM: lo llama el lazo de T_ctrl.
  */
 #include "prueba_motor.h"
@@ -21,9 +21,25 @@ static void IRAM_ATTR terminar(prueba_motor_t *p, pm_fin_t motivo)
     p->restante_ms = 0;
 }
 
+/* Una orden vacia solo cancela. Una de velocidad mal formada (rueda fuera de
+ * rango, limite no positivo o valores no finitos) tambien cuenta como vacia:
+ * nunca mueve nada. */
 static bool IRAM_ATTR vacia(const orden_motor_t *o)
 {
-    return o->duracion_ms == 0 || (o->pct[0] == 0.0f && o->pct[1] == 0.0f && o->pct[2] == 0.0f);
+    if (o->duracion_ms == 0) {
+        return true;
+    }
+    if (o->tipo == ORDEN_VELOCIDAD) {
+        const float c = o->consigna_rad_s;
+        const float l = o->limite_pct;
+        const bool c_ok = (c == c) && c != 0.0f && c > -1e6f && c < 1e6f; /* c == c: no es NaN */
+        const bool l_ok = (l == l) && l > 0.0f && l <= 100.0f;
+        return o->rueda > 2 || !c_ok || !l_ok;
+    }
+    if (o->tipo != ORDEN_POTENCIA) {
+        return true;
+    }
+    return o->pct[0] == 0.0f && o->pct[1] == 0.0f && o->pct[2] == 0.0f;
 }
 
 bool IRAM_ATTR prueba_motor_paso(prueba_motor_t *p, const orden_motor_t *nueva, bool armado, uint32_t ahora_ms,
@@ -31,6 +47,7 @@ bool IRAM_ATTR prueba_motor_paso(prueba_motor_t *p, const orden_motor_t *nueva, 
 {
     /* Primero el desarmado: si T_supervisor desarmo y ademas dejo una orden
      * vacia en el buzon, el motivo que queda es "salida del modo armado". */
+    p->recien = false;
     if (p->seq_activa != 0 && !armado) {
         terminar(p, PM_FIN_DESARMADO);
     }
@@ -44,9 +61,14 @@ bool IRAM_ATTR prueba_motor_paso(prueba_motor_t *p, const orden_motor_t *nueva, 
         if (!vacia(nueva)) {
             if (armado) {
                 p->seq_activa = nueva->seq;
+                p->tipo = nueva->tipo;
+                p->rueda = nueva->rueda;
+                p->recien = true;
                 for (int i = 0; i < 3; i++) {
-                    p->pct[i] = nueva->pct[i];
+                    p->pct[i] = (nueva->tipo == ORDEN_POTENCIA) ? nueva->pct[i] : 0.0f;
                 }
+                p->consigna_rad_s = nueva->consigna_rad_s;
+                p->limite_pct = nueva->limite_pct;
                 p->t_fin_ms = ahora_ms + nueva->duracion_ms;
                 p->aplicadas++;
             } else {
@@ -59,6 +81,9 @@ bool IRAM_ATTR prueba_motor_paso(prueba_motor_t *p, const orden_motor_t *nueva, 
     if (p->seq_activa != 0 && (int32_t)(ahora_ms - p->t_fin_ms) >= 0) {
         terminar(p, PM_FIN_TIEMPO);
     }
+    if (p->seq_activa == 0) {
+        p->recien = false;
+    }
     if (p->seq_activa != 0) {
         for (int i = 0; i < 3; i++) {
             pct[i] = p->pct[i];
@@ -70,9 +95,15 @@ bool IRAM_ATTR prueba_motor_paso(prueba_motor_t *p, const orden_motor_t *nueva, 
     return false;
 }
 
+void IRAM_ATTR prueba_motor_terminar(prueba_motor_t *p, pm_fin_t motivo)
+{
+    if (p->seq_activa != 0 && motivo > PM_FIN_NINGUNO && motivo < PM_FIN_N) {
+        terminar(p, motivo);
+        p->recien = false;
+    }
+}
+
 void IRAM_ATTR prueba_motor_cortar(prueba_motor_t *p)
 {
-    if (p->seq_activa != 0) {
-        terminar(p, PM_FIN_CORTADA);
-    }
+    prueba_motor_terminar(p, PM_FIN_CORTADA);
 }

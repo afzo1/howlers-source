@@ -21,6 +21,12 @@
  * encoders al dia e IMU al dia (muestra cruda de hace 50 ms o menos); en
  * Teleop, Ruta o Autotune, 500 ms sin datos de la IMU llevan a Falla
  * (sensores), con 1 ms de resolucion. 'simular imu muda' prueba esa falla.
+ *
+ * Desde P5a: guarda las ganancias del PID de cada rueda (las del banco al
+ * arrancar; 'pid' las cambia) y las publica en mb_gains. En Calibracion
+ * acepta escalones de velocidad de una rueda por la consola ('escalon'), con
+ * los mismos limites que 'motor'; T_ctrl corre el PID y registra la
+ * respuesta, y al terminar T_supervisor escribe sus metricas.
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -55,6 +61,12 @@
 /* Medida de una orden de prueba: T_ctrl la cierra 1 ms despues de terminarla;
  * si no esta en este plazo, no se escribe. */
 #define PLAZO_MEDIDA_US 200000
+/* Escalon de velocidad (P5a): consigna de 1 a 20 rad/s (las del autotuning
+ * llegan a ~17-20; con el limite de potencia, las altas se quedan cortas) y
+ * de 1 s al limite de duracion (las metricas usan el ultimo 20 %). */
+#define ESCALON_MIN_RAD_S 1.0f
+#define ESCALON_MAX_RAD_S 20.0f
+#define ESCALON_MIN_MS 1000
 /* IMU sin respuesta en un modo que mueve el robot: SensorFault (Entrega 1,
  * seccion 3.10). */
 #define IMU_FALLA_MS 500
@@ -91,6 +103,14 @@ static int64_t s_prueba_fin_us;     /* plazo segun T_supervisor */
 static uint32_t s_fin_visto;        /* ultimo motores_fin() revisado */
 static uint32_t s_medida_seq;       /* orden cuya medida falta escribir (0 = ninguna) */
 static int64_t s_medida_hasta_us;
+static bool s_prueba_escalon;       /* la orden activa es un escalon de velocidad (P5a) */
+static uint32_t s_escalon_seq;      /* escalon cuyas metricas faltan escribir (0 = ninguno) */
+static int64_t s_escalon_hasta_us;
+
+/* Ganancias del PID de cada rueda (P5a), en el orden R, L, B. */
+static float s_kp[3], s_ki[3], s_kd[3];
+static uint32_t s_ver_ganancias;
+static uint8_t s_fuente_ganancias;  /* 0 = banco, 1 = consola, 2 = autotuning (P5b) */
 
 /* Vigilante del ULP (P4b). */
 static bool s_vig_prueba;           /* prueba_vigilancia en curso: no se confirma el aviso */
@@ -235,7 +255,14 @@ static void guardar_params(void)
         .latido_ms = LATIDO_ESPERADO_MS,
         .plazo_enlace_ms = PLAZO_ENLACE_US / 1000,
         .periodo_sup_ms = PERIODO_SUP_MS,
+        .version_ganancias = s_ver_ganancias,
+        .fuente_ganancias = s_fuente_ganancias,
     };
+    for (int i = 0; i < 3; i++) {
+        p.kp[i] = s_kp[i];
+        p.ki[i] = s_ki[i];
+        p.kd[i] = s_kd[i];
+    }
     if (xSemaphoreTake(mx_params, pdMS_TO_TICKS(20)) == pdTRUE) {
         s_params = p;
         xSemaphoreGive(mx_params);
@@ -255,24 +282,64 @@ static uint32_t escribir_orden_motor(const float pct[3], uint32_t duracion_ms)
     return o.seq;
 }
 
+/* Orden de velocidad de una rueda (P5a). La salida de su PID queda entre 0
+ * y +limite (o entre -limite y 0). Devuelve su seq. */
+static uint32_t escribir_orden_velocidad(int rueda, float consigna, uint32_t duracion_ms)
+{
+    orden_motor_t o = {
+        .seq = ++s_seq_buzon_motor,
+        .duracion_ms = duracion_ms,
+        .tipo = ORDEN_VELOCIDAD,
+        .rueda = (uint8_t)rueda,
+        .consigna_rad_s = consigna,
+        .limite_pct = (float)motores_limite_pct(),
+    };
+    xQueueOverwrite(mb_motor_test, &o);
+    return o.seq;
+}
+
+/* Publica las ganancias vigentes para T_ctrl y para la consola. */
+static void publicar_ganancias(void)
+{
+    motores_publicar_ganancias(s_kp, s_ki, s_kd, s_ver_ganancias, s_fuente_ganancias);
+    guardar_params();
+}
+
+/* Las del banco para las tres ruedas. */
+static void ganancias_del_banco(void)
+{
+    for (int i = 0; i < 3; i++) {
+        motores_ganancias_banco(i, &s_kp[i], &s_ki[i], &s_kd[i]);
+    }
+    s_ver_ganancias++;
+    s_fuente_ganancias = 0;
+    publicar_ganancias();
+}
+
 /* Deja de seguir la orden de prueba y escribe por que termino: el motivo que
  * publico T_ctrl si ya la termino, o el texto dado (NULL = nada). */
 static void cerrar_prueba(int64_t ahora, const char *texto)
 {
     uint32_t fin = motores_fin();
+    const char *que = s_prueba_escalon ? "escalon rueda" : "motor";
     s_prueba_activa = false;
     if (encoders_hay() && encoders_inicio_ok()) {
         s_medida_seq = s_prueba_seq; /* T_ctrl la mide; se escribe al estar lista */
         s_medida_hasta_us = ahora + PLAZO_MEDIDA_US;
     }
+    if (s_prueba_escalon) {
+        s_prueba_escalon = false;
+        s_escalon_seq = s_prueba_seq; /* metricas en cuanto T_ctrl cierre el registro */
+        s_escalon_hasta_us = ahora + PLAZO_MEDIDA_US;
+    }
     if ((fin >> 8) == (s_prueba_seq & 0xFFFFFFu)) {
         s_fin_visto = fin;
         uint8_t motivo = (uint8_t)(fin & 0xFFu);
         if (motivo != PM_FIN_REEMPLAZADA) {
-            sup_log(ahora, "motor %d: %s; ESC en parada", s_prueba_motor, motores_texto_fin(motivo));
+            sup_log(ahora, "%s %d: %s; ESC en parada", que, s_prueba_motor, motores_texto_fin(motivo));
         }
     } else if (texto != NULL) {
-        sup_log(ahora, "motor %d: %s; ESC en parada", s_prueba_motor, texto);
+        sup_log(ahora, "%s %d: %s; ESC en parada", que, s_prueba_motor, texto);
     }
 }
 
@@ -443,6 +510,7 @@ static void probar_motor(const comando_t *c, int64_t ahora)
     float v[3] = {0.0f, 0.0f, 0.0f};
     v[n - 1] = (float)pct;
     uint32_t seq = escribir_orden_motor(v, ms);
+    s_prueba_escalon = false; /* si habia un escalon, esta orden lo reemplaza */
     if (pct == 0) {
         s_prueba_activa = false;
         sup_log(ahora, "consola: motor %d, %s, al 0 %%: ESC en parada; sigue en %s", n, motores_nombre(n - 1),
@@ -458,6 +526,130 @@ static void probar_motor(const comando_t *c, int64_t ahora)
     sup_log(ahora, "consola: motor %d, %s, al %d %% %s durante %lu ms (acelerador %u us, sentido %u us)", n,
             motores_nombre(n - 1), abs(pct), pct < 0 ? "atras" : "adelante", (unsigned long)ms,
             (unsigned)acelerador, (unsigned)sentido);
+}
+
+/* Escalon de velocidad de una rueda con su PID (solo consola, solo en
+ * Calibracion). Mismos limites que 'motor': la salida del PID no pasa del
+ * limite de potencia y la orden no pasa del limite de duracion. */
+static void probar_escalon(const comando_t *c, int64_t ahora)
+{
+    int n = c->arg;
+    float r = c->f[0];
+    uint32_t ms = c->duracion_ms;
+    float ar = (r < 0.0f) ? -r : r;
+    const char *motivo = NULL;
+    if (c->origen != ORIGEN_CONSOLA) {
+        motivo = "solo desde la consola";
+    } else if (!motores_hay_robot()) {
+        motivo = "sin robot: elija Striker 1 en menuconfig";
+    } else if (!motores_listos()) {
+        motivo = "los ESC no se configuraron (ver el arranque)";
+    } else if (s_modo != MODO_CALIBRACION) {
+        motivo = "solo en modo calibracion";
+    } else if (n < 1 || n > 3) {
+        motivo = "rueda fuera de rango (1 a 3)";
+    } else if (!encoders_ok()) {
+        motivo = "sin encoders al dia: el PID no tendria medida";
+    } else if (!(ar >= ESCALON_MIN_RAD_S && ar <= ESCALON_MAX_RAD_S)) {
+        motivo = "consigna fuera de rango (1 a 20 rad/s, con signo)";
+    } else if (ms < ESCALON_MIN_MS || ms > (uint32_t)motores_limite_ms()) {
+        motivo = "duracion fuera del limite";
+    }
+    if (motivo != NULL) {
+        sup_log(ahora, "consola pide escalon en la rueda %d: rechazado (%s); sigue en %s", n, motivo,
+                modos_nombre(s_modo));
+        return;
+    }
+    int i = n - 1;
+    uint32_t seq = escribir_orden_velocidad(i, r, ms);
+    s_prueba_activa = true;
+    s_prueba_escalon = true;
+    s_prueba_seq = seq;
+    s_prueba_motor = n;
+    s_prueba_fin_us = ahora + (int64_t)ms * 1000;
+    sup_log(ahora,
+            "consola: escalon en la rueda %d, %s, de 0 a %+.2f rad/s (%.1f rpm) durante %lu ms; PID Kp %.4f Ki %.4f "
+            "Kd %.4f; salida de 0 a %s%d %%",
+            n, motores_nombre(i), (double)r, (double)(r * 9.5492966f), (unsigned long)ms, (double)s_kp[i],
+            (double)s_ki[i], (double)s_kd[i], r < 0.0f ? "-" : "+", motores_limite_pct());
+}
+
+/* Ganancias del PID de una rueda (solo consola). arg = 0: las del banco. Se
+ * aplican desde el siguiente escalon (T_ctrl no las cambia a mitad de uno). */
+static void fijar_ganancias(const comando_t *c, int64_t ahora)
+{
+    if (c->origen != ORIGEN_CONSOLA) {
+        return;
+    }
+    if (c->arg == 0) {
+        ganancias_del_banco();
+        sup_log(ahora, "PID: ganancias del banco en las 3 ruedas (version %lu)", (unsigned long)s_ver_ganancias);
+        return;
+    }
+    int n = c->arg;
+    if (n < 1 || n > 3 || !motores_ganancias_validas(c->f[0], c->f[1], c->f[2])) {
+        sup_log(ahora, "consola pide ganancias para la rueda %d: rechazadas (rueda de 1 a 3; Kp de 0 a 20, Ki y Kd "
+                       "de 0 a 0.5)", n);
+        return;
+    }
+    s_kp[n - 1] = c->f[0];
+    s_ki[n - 1] = c->f[1];
+    s_kd[n - 1] = c->f[2];
+    s_ver_ganancias++;
+    s_fuente_ganancias = 1;
+    publicar_ganancias();
+    sup_log(ahora, "PID: rueda %d, %s: Kp %.4f Ki %.4f Kd %.4f (version %lu)%s", n, motores_nombre(n - 1),
+            (double)s_kp[n - 1], (double)s_ki[n - 1], (double)s_kd[n - 1], (unsigned long)s_ver_ganancias,
+            s_prueba_escalon ? "; se aplican desde el siguiente escalon" : "");
+}
+
+/* Metricas del ultimo escalon, en cuanto T_ctrl cierra su registro. */
+static void revisar_escalon(int64_t ahora)
+{
+    if (s_escalon_seq == 0) {
+        return;
+    }
+    motores_registro_t r;
+    escalon_metricas_t m;
+    if (!motores_registro(&r) || r.seq != s_escalon_seq || !r.completo) {
+        if (ahora > s_escalon_hasta_us) {
+            s_escalon_seq = 0; /* no llego: no se escribe */
+        }
+        return;
+    }
+    s_escalon_seq = 0;
+    int n = r.rueda + 1;
+    if (!motores_metricas(r.seq, &r, &m)) {
+        sup_log(ahora, "escalon rueda %d: %lu ms registrados, muy poco para las metricas (minimo %d)", n,
+                (unsigned long)r.n, ESCALON_MIN_MUESTRAS);
+        return;
+    }
+    const char *si = "cumple", *no = "NO cumple";
+    sup_log(ahora, "escalon rueda %d: consigna %+.2f rad/s; final %+.2f rad/s: error %+.1f %% (%s < %.0f %%)", n,
+            (double)m.consigna, (double)m.final, (double)m.error_final_pct, escalon_cumple_error(&m) ? si : no,
+            (double)ESCALON_ERROR_MAX_PCT);
+    if (m.subida_ms >= 0) {
+        sup_log(ahora, "escalon rueda %d: subida %ld ms, del 10 %% (%ld ms) al 90 %% (%ld ms) (%s < %d ms)", n,
+                (long)m.subida_ms, (long)m.t10_ms, (long)m.t90_ms, escalon_cumple_subida(&m) ? si : no,
+                ESCALON_SUBIDA_MAX_MS);
+    } else {
+        sup_log(ahora, "escalon rueda %d: no llego al 90 %% de la consigna (%s < %d ms de subida)", n, no,
+                ESCALON_SUBIDA_MAX_MS);
+    }
+    sup_log(ahora, "escalon rueda %d: sobrepaso %.1f %%, pico %+.2f rad/s a los %ld ms (%s < %.0f %%)", n,
+            (double)m.sobrepaso_pct, (double)m.pico, (long)m.t_pico_ms, escalon_cumple_sobrepaso(&m) ? si : no,
+            (double)ESCALON_SOBREPASO_MAX_PCT);
+    if (m.establecimiento_ms >= 0) {
+        sup_log(ahora, "escalon rueda %d: establecimiento (+-%.0f %%) %ld ms; ruido %.3f rad/s", n,
+                (double)ESCALON_BANDA_PCT, (long)m.establecimiento_ms, (double)m.ruido);
+    } else {
+        sup_log(ahora, "escalon rueda %d: al final seguia fuera de la banda de +-%.0f %%; ruido %.3f rad/s", n,
+                (double)ESCALON_BANDA_PCT, (double)m.ruido);
+    }
+    sup_log(ahora, "escalon rueda %d: salida maxima %.1f %%, final %+.1f %%, %lu ms en el limite (%.0f %%)", n,
+            (double)m.salida_max, (double)m.salida_final, (unsigned long)m.saturada_ms, (double)r.limite_pct);
+    sup_log(ahora, "escalon rueda %d: Kp %.4f Ki %.4f Kd %.4f; %lu muestras; 'volcar' las escribe en CSV", n,
+            (double)r.kp, (double)r.ki, (double)r.kd, (unsigned long)r.n);
 }
 
 /* Velocidad media que midio T_ctrl durante la ultima orden de prueba (P4b),
@@ -504,6 +696,7 @@ static void revisar_prueba(int64_t ahora)
     }
     if (ahora > s_prueba_fin_us + MARGEN_PRUEBA_US) {
         s_prueba_activa = false;
+        s_prueba_escalon = false;
         if (modos_armado(s_modo)) {
             motores_desarmar();
             modo_t antes = s_modo;
@@ -630,6 +823,12 @@ static void procesar(const comando_t *c, int64_t ahora)
         break;
     case CMD_PRUEBA_VIGILANCIA:
         probar_vigilancia(c, ahora);
+        break;
+    case CMD_ESCALON:
+        probar_escalon(c, ahora);
+        break;
+    case CMD_GANANCIAS:
+        fijar_ganancias(c, ahora);
         break;
     }
 }
@@ -774,6 +973,14 @@ void tarea_supervisor(void *arg)
     } else {
         sup_log(ahora, "robot: %s; ERROR al configurar los ESC: %s", motores_robot_nombre(), motores_error());
     }
+    /* Ganancias del PID (P5a): las del banco, hasta que la consola o el
+     * autotuning (P5b) las cambien. */
+    ganancias_del_banco();
+    if (motores_hay_robot()) {
+        sup_log(ahora, "PID: ganancias del banco (R, L, B): Kp %.4f/%.4f/%.4f, Ki %.4f/%.4f/%.4f, Kd %.4f/%.4f/%.4f",
+                (double)s_kp[0], (double)s_kp[1], (double)s_kp[2], (double)s_ki[0], (double)s_ki[1],
+                (double)s_ki[2], (double)s_kd[0], (double)s_kd[1], (double)s_kd[2]);
+    }
     /* Encoders y vigilante del ULP (P4b). Si el ULP no arranca, el robot
      * igual pasa a Idle, pero sin sensores (solo calibracion). */
     const ulp_enc_previo_t *pv = encoders_previo();
@@ -872,6 +1079,7 @@ void tarea_supervisor(void *arg)
         revisar_imu(esp_timer_get_time());
         revisar_prueba(esp_timer_get_time());
         revisar_medida(esp_timer_get_time());
+        revisar_escalon(esp_timer_get_time());
         revisar_prueba_vigilancia(esp_timer_get_time());
         if (encoders_hay() && esp_timer_get_time() >= s_proxima_cal_us) {
             encoders_calibrar(); /* reloj del ULP, cada 10 s */

@@ -5,9 +5,10 @@
  * conteo, perdidas. Modos y red (P3b): modo, rearmar, simular, red, params,
  * colas, prueba_perdidas. Motores (P4a): esc, motor, parar, medir_pulso.
  * Encoders y ULP (P4b): encoders, ulp, prueba_vigilancia. IMU (P4c): imu.
- * Solo "motor" mueve un motor, y solo en modo calibracion, con el robot
- * elegido en menuconfig y con limite de potencia y de tiempo (lo revisa
- * T_supervisor). La consola corre en el Core 0.
+ * PID de rueda (P5a): escalon, pid, volcar. Solo "motor" y "escalon" mueven
+ * un motor, y solo en modo calibracion, con el robot elegido en menuconfig y
+ * con limite de potencia y de tiempo (lo revisa T_supervisor). La consola
+ * corre en el Core 0.
  */
 #include <math.h>
 #include <stdio.h>
@@ -107,6 +108,17 @@ static bool leer_entero(const char *texto, int *valor)
         return false;
     }
     *valor = (int)v;
+    return true;
+}
+
+static bool leer_real(const char *texto, float *valor)
+{
+    char *fin = NULL;
+    float v = strtof(texto, &fin);
+    if (fin == texto || *fin != '\0' || !isfinite(v)) {
+        return false;
+    }
+    *valor = v;
     return true;
 }
 
@@ -656,7 +668,13 @@ static int cmd_params(int argc, char **argv)
            p.sim_estimador ? "on" : "off");
     printf("  robot: %s (menuconfig); ordenes de prueba de motor: hasta %d %% y %d ms\n", motores_robot_nombre(),
            motores_limite_pct(), motores_limite_ms());
-    printf("  ganancias del PID: llegan con P5a\n");
+    static const char *const FUENTE[] = {"las del banco", "de la consola", "del autotuning"};
+    printf("  ganancias del PID (version %lu, %s; 'pid' para cambiarlas):\n", (unsigned long)p.version_ganancias,
+           p.fuente_ganancias < 3 ? FUENTE[p.fuente_ganancias] : "?");
+    for (int i = 0; i < 3; i++) {
+        printf("    rueda %d, %-15s Kp %.4f  Ki %.4f  Kd %.4f\n", i + 1, motores_nombre(i), (double)p.kp[i],
+               (double)p.ki[i], (double)p.kd[i]);
+    }
     return 0;
 }
 
@@ -767,7 +785,10 @@ static int cmd_esc(int argc, char **argv)
                (unsigned)e.motor[i].acelerador_us, (unsigned)s_us,
                s_us == adelante ? "adelante" : (s_us == atras ? "atras" : "?"));
     }
-    if (e.seq_activa) {
+    if (e.seq_activa && e.tipo_activa == ORDEN_VELOCIDAD) {
+        printf("Orden de prueba activa: escalon en la rueda %d hacia %+.2f rad/s con su PID; faltan %lu ms.\n",
+               e.rueda_activa + 1, (double)e.consigna_activa, (unsigned long)e.restante_ms);
+    } else if (e.seq_activa) {
         for (int i = 0; i < 3; i++) {
             if (e.pct_activa[i] != 0.0f) {
                 printf("Orden de prueba activa: motor %d al %.0f %% %s; faltan %lu ms.\n", i + 1,
@@ -779,10 +800,11 @@ static int cmd_esc(int argc, char **argv)
         printf("Orden de prueba: ninguna.\n");
     }
     printf("Ordenes aplicadas: %lu. Terminadas: por tiempo %lu, al salir del modo %lu, reemplazadas %lu,\n"
-           "descartadas %lu, cortadas por T_ctrl %lu.\n",
+           "descartadas %lu, cortadas por T_ctrl %lu, por rueda que no seguia la consigna %lu.\n",
            (unsigned long)e.aplicadas, (unsigned long)e.terminadas[PM_FIN_TIEMPO],
            (unsigned long)e.terminadas[PM_FIN_DESARMADO], (unsigned long)e.terminadas[PM_FIN_REEMPLAZADA],
-           (unsigned long)e.terminadas[PM_FIN_DESCARTADA], (unsigned long)e.terminadas[PM_FIN_CORTADA]);
+           (unsigned long)e.terminadas[PM_FIN_DESCARTADA], (unsigned long)e.terminadas[PM_FIN_CORTADA],
+           (unsigned long)e.terminadas[PM_FIN_ATASCO]);
     return 0;
 }
 
@@ -831,6 +853,122 @@ static int cmd_motor(int argc, char **argv)
         return 1;
     }
     return 0; /* T_supervisor escribe si la acepto o por que no */
+}
+
+static int cmd_escalon(int argc, char **argv)
+{
+    anotar_comando(argc, argv);
+    int lim_ms = motores_limite_ms();
+    int n = 0, ms = 3000;
+    float r = 0.0f;
+    bool ok = (argc == 3 || argc == 4) && leer_entero(argv[1], &n) && n >= 1 && n <= 3 && leer_real(argv[2], &r) &&
+              (argc == 3 || leer_entero(argv[3], &ms));
+    if (!ok) {
+        printf("Uso: escalon <1|2|3> <rad/s> [milisegundos]   (por defecto 3000 ms)\n");
+        printf("Ejemplos: escalon 1 5    escalon 3 -8 4000\n");
+        printf("La rueda pasa de 0 a la consigna (1 a 20 rad/s, con signo) con su PID; al terminar se escriben\n");
+        printf("las metricas y 'volcar' da la respuesta en CSV. Solo en modo calibracion; salida del PID hasta\n");
+        printf("%d %% y de %d a %d ms. Para detener todo: parar\n", motores_limite_pct(), 1000, lim_ms);
+        return 1;
+    }
+    if (ms < 1000) {
+        printf("Duracion llevada a 1000 ms (las metricas usan el ultimo 20 %%).\n");
+        ms = 1000;
+    }
+    if (ms > lim_ms) {
+        printf("Duracion limitada a %d ms.\n", lim_ms);
+        ms = lim_ms;
+    }
+    comando_t c = {
+        .tipo = (uint8_t)CMD_ESCALON,
+        .origen = ORIGEN_CONSOLA,
+        .arg = (uint8_t)n,
+        .t_us = esp_timer_get_time(),
+        .duracion_ms = (uint32_t)ms,
+        .f = {r, 0.0f, 0.0f},
+    };
+    if (!supervisor_enviar(&c)) {
+        printf("La cola de T_supervisor esta llena; intente de nuevo.\n");
+        return 1;
+    }
+    return 0; /* T_supervisor escribe si lo acepto o por que no */
+}
+
+static int cmd_pid(int argc, char **argv)
+{
+    anotar_comando(argc, argv);
+    if (argc == 1) {
+        parametros_t p;
+        if (!supervisor_params(&p)) {
+            printf("No se pudo leer ParamStore (mutex ocupado).\n");
+            return 1;
+        }
+        printf("PID de rueda: forma discreta de pid_ext del banco (beta 0.4, Ts 1 ms), a 1 kHz en T_ctrl.\n");
+        printf("Medida: velocidad del encoder con el filtro de 0.99 y otro de 10 Hz, como en el banco.\n");
+        printf("Ganancias (version %lu; se aplican al empezar cada escalon):\n", (unsigned long)p.version_ganancias);
+        for (int i = 0; i < 3; i++) {
+            printf("  rueda %d, %-15s Kp %.4f  Ki %.4f  Kd %.4f\n", i + 1, motores_nombre(i), (double)p.kp[i],
+                   (double)p.ki[i], (double)p.kd[i]);
+        }
+        printf("Cambiar: pid <1|2|3> <Kp> <Ki> <Kd>   Volver a las del banco: pid banco\n");
+        return 0;
+    }
+    comando_t c = {
+        .tipo = (uint8_t)CMD_GANANCIAS,
+        .origen = ORIGEN_CONSOLA,
+        .t_us = esp_timer_get_time(),
+    };
+    int n = 0;
+    if (argc == 2 && strcmp(argv[1], "banco") == 0) {
+        c.arg = 0;
+    } else if (argc == 5 && leer_entero(argv[1], &n) && n >= 1 && n <= 3 && leer_real(argv[2], &c.f[0]) &&
+               leer_real(argv[3], &c.f[1]) && leer_real(argv[4], &c.f[2])) {
+        c.arg = (uint8_t)n;
+    } else {
+        printf("Uso: pid | pid <1|2|3> <Kp> <Ki> <Kd> | pid banco   (Kp de 0 a 20; Ki y Kd de 0 a 0.5)\n");
+        return 1;
+    }
+    if (!supervisor_enviar(&c)) {
+        printf("La cola de T_supervisor esta llena; intente de nuevo.\n");
+        return 1;
+    }
+    return 0;
+}
+
+static int cmd_volcar(int argc, char **argv)
+{
+    anotar_comando(argc, argv);
+    int paso = 5;
+    if (argc > 2 || (argc == 2 && (!leer_entero(argv[1], &paso) || paso < 1 || paso > 100))) {
+        printf("Uso: volcar [paso_ms]   (1 a 100; por defecto 5: una fila cada 5 ms)\n");
+        return 1;
+    }
+    motores_registro_t r;
+    if (!motores_registro(&r)) {
+        printf("Todavia no hay ningun escalon registrado.\n");
+        return 1;
+    }
+    if (!r.completo) {
+        printf("El escalon sigue en curso; espere a que termine.\n");
+        return 1;
+    }
+    printf("# escalon rueda %d (%s): consigna %+.2f rad/s; Kp %.4f Ki %.4f Kd %.4f; salida hasta %.0f %%; "
+           "%lu muestras; %s\n",
+           r.rueda + 1, motores_nombre(r.rueda), (double)r.consigna_rad_s, (double)r.kp, (double)r.ki, (double)r.kd,
+           (double)r.limite_pct, (unsigned long)r.n, motores_texto_fin(r.motivo));
+    printf("t_ms,consigna_rad_s,medida_rad_s,salida_pct\n");
+    uint32_t filas = 0;
+    for (uint32_t i = 0; i < r.n; i += (uint32_t)paso) {
+        float y = 0.0f, u = 0.0f;
+        if (!motores_muestra(r.version, i, &y, &u)) {
+            printf("# el registro cambio durante el volcado (otro escalon): repetir\n");
+            return 1;
+        }
+        printf("%lu,%.2f,%.2f,%.2f\n", (unsigned long)i, (double)r.consigna_rad_s, (double)y, (double)u);
+        filas++;
+    }
+    printf("# fin del volcado: %lu filas\n", (unsigned long)filas);
+    return 0;
 }
 
 static int cmd_parar(int argc, char **argv)
@@ -1234,6 +1372,9 @@ void consola_iniciar(void)
         {.command = "ulp", .help = "ULP: rondas contadas, tiempo de las conversiones, seqlock y vigilante: ulp [segundos]", .func = cmd_ulp},
         {.command = "prueba_vigilancia", .help = "Solo en calibracion: T_ctrl deja de latir y el ULP reinicia el chip", .func = cmd_prueba_vigilancia},
         {.command = "imu", .help = "IMU TM151: estado, contadores y rumbo (giroscopio) 5 veces por segundo: imu [segundos] (0 = solo estado)", .func = cmd_imu},
+        {.command = "escalon", .help = "Escalon de velocidad de una rueda con su PID, solo en calibracion: escalon <1|2|3> <rad/s> [ms]", .func = cmd_escalon},
+        {.command = "pid", .help = "Ganancias del PID de cada rueda: pid | pid <1|2|3> <Kp> <Ki> <Kd> | pid banco", .func = cmd_pid},
+        {.command = "volcar", .help = "Respuesta del ultimo escalon en CSV: volcar [paso_ms]", .func = cmd_volcar},
     };
     for (size_t i = 0; i < sizeof(comandos) / sizeof(comandos[0]); i++) {
         ESP_ERROR_CHECK(esp_console_cmd_register(&comandos[i]));

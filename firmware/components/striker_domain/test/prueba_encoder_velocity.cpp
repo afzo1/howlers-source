@@ -89,7 +89,7 @@ void pruebaVelocidadConstante()
     EncoderVelocity ev(configBase());
     const double w[3] = {12.7, -12.4, 9.8};  // las del registro al 30 %, la del motor 2 hacia atras
     double ang[3] = {0.3, 4.0, 6.0};
-    girar(ev, w, 0.2, 0.0, ang);  // el filtro se asienta (~10 ms de constante de tiempo)
+    girar(ev, w, 1.0, 0.0, ang);  // el filtro se asienta (~100 ms de constante de tiempo)
     const double p0[3] = {ev.wheel(0).position_rad, ev.wheel(1).position_rad, ev.wheel(2).position_rad};
     const double t = girar(ev, w, 5.0, 0.0, ang);  // ~10 vueltas: muchos pasos de 359 a 0 grados
     for (std::size_t i = 0; i < 3; i++) {
@@ -110,7 +110,7 @@ void pruebaRuidoEnReposo()
     EncoderVelocity ev(configBase());
     const double w[3] = {0.0, 0.0, 0.0};
     double ang[3] = {2.0, 3.0, 4.0};
-    girar(ev, w, 0.2, 6.0, ang);
+    girar(ev, w, 1.0, 6.0, ang);
     double suma2 = 0.0;
     double maximo = 0.0;
     int n = 0;
@@ -124,7 +124,7 @@ void pruebaRuidoEnReposo()
     }
     const double rms = std::sqrt(suma2 / n);
     std::printf("ruido en reposo con +-6 mV: velocidad RMS %.2f rad/s, maxima %.2f rad/s\n", rms, maximo);
-    revisar(rms < 2.0, "ruido en reposo acotado");
+    revisar(rms < 0.4, "ruido en reposo por debajo del criterio del plan (0,4 rad/s)");
     revisar(std::fabs(ev.wheel(0).position_rad) < 0.1, "en reposo el giro acumulado no deriva");
 }
 
@@ -132,8 +132,8 @@ void pruebaLecturaMala()
 {
     EncoderVelocity ev(configBase());
     const double w[3] = {12.0, 12.0, 12.0};
-    double ang[3] = {1.0, 1.0, 1.0};
-    girar(ev, w, 0.3, 0.0, ang);
+    double ang[3] = {4.0, 4.0, 4.0};  // tras 1 s, a 3,4 rad: lejos de 0 grados
+    girar(ev, w, 1.0, 0.0, ang);
     // Una lectura suelta de 216 mV en la rueda 0 (como la del registro).
     PerWheel<std::uint16_t> mv{{216, mvDe(ang[1] + 0.012), mvDe(ang[2] + 0.012)}};
     for (int i = 0; i < 3; i++) {
