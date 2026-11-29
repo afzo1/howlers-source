@@ -103,6 +103,9 @@ const char *motores_texto_fin(uint8_t motivo);
 
 /* Ganancias del banco para el robot elegido (rueda 0..2). */
 void motores_ganancias_banco(int i, float *kp, float *ki, float *kd);
+/* Ganancias con que arranca el PID (robot.cpp: las del banco ajustadas en el
+ * robot), rueda 0..2. */
+void motores_ganancias_iniciales(int i, float *kp, float *ki, float *kd);
 /* Rango que acepta T_supervisor (y el autotuning en P5b): finitas, Kp de 0 a
  * 20 y Ki y Kd de 0 a 0,5. */
 bool motores_ganancias_validas(float kp, float ki, float kd);

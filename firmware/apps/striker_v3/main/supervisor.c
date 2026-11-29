@@ -22,11 +22,11 @@
  * Teleop, Ruta o Autotune, 500 ms sin datos de la IMU llevan a Falla
  * (sensores), con 1 ms de resolucion. 'simular imu muda' prueba esa falla.
  *
- * Desde P5a: guarda las ganancias del PID de cada rueda (las del banco al
- * arrancar; 'pid' las cambia) y las publica en mb_gains. En Calibracion
- * acepta escalones de velocidad de una rueda por la consola ('escalon'), con
- * los mismos limites que 'motor'; T_ctrl corre el PID y registra la
- * respuesta, y al terminar T_supervisor escribe sus metricas.
+ * Desde P5a: guarda las ganancias del PID de cada rueda (las iniciales de
+ * robot.cpp al arrancar; 'pid' las cambia) y las publica en mb_gains. En
+ * Calibracion acepta escalones de velocidad de una rueda por la consola
+ * ('escalon'), con los mismos limites que 'motor'; T_ctrl corre el PID y
+ * registra la respuesta, y al terminar T_supervisor escribe sus metricas.
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -110,7 +110,7 @@ static int64_t s_escalon_hasta_us;
 /* Ganancias del PID de cada rueda (P5a), en el orden R, L, B. */
 static float s_kp[3], s_ki[3], s_kd[3];
 static uint32_t s_ver_ganancias;
-static uint8_t s_fuente_ganancias;  /* 0 = banco, 1 = consola, 2 = autotuning (P5b) */
+static uint8_t s_fuente_ganancias;  /* 0 = iniciales, 1 = consola, 2 = autotuning (P5b), 3 = banco */
 
 /* Vigilante del ULP (P4b). */
 static bool s_vig_prueba;           /* prueba_vigilancia en curso: no se confirma el aviso */
@@ -310,6 +310,17 @@ static void ganancias_del_banco(void)
 {
     for (int i = 0; i < 3; i++) {
         motores_ganancias_banco(i, &s_kp[i], &s_ki[i], &s_kd[i]);
+    }
+    s_ver_ganancias++;
+    s_fuente_ganancias = 3;
+    publicar_ganancias();
+}
+
+/* Las iniciales (robot.cpp) para las tres ruedas. */
+static void ganancias_iniciales(void)
+{
+    for (int i = 0; i < 3; i++) {
+        motores_ganancias_iniciales(i, &s_kp[i], &s_ki[i], &s_kd[i]);
     }
     s_ver_ganancias++;
     s_fuente_ganancias = 0;
@@ -568,14 +579,15 @@ static void probar_escalon(const comando_t *c, int64_t ahora)
     s_prueba_motor = n;
     s_prueba_fin_us = ahora + (int64_t)ms * 1000;
     sup_log(ahora,
-            "consola: escalon en la rueda %d, %s, de 0 a %+.2f rad/s (%.1f rpm) durante %lu ms; PID Kp %.4f Ki %.4f "
-            "Kd %.4f; salida de 0 a %s%d %%",
+            "consola: escalon en la rueda %d, %s, de 0 a %+.2f rad/s (%.1f rpm) durante %lu ms; PID Kp %.4f Ki %.5f "
+            "Kd %.5f; salida de 0 a %s%d %%",
             n, motores_nombre(i), (double)r, (double)(r * 9.5492966f), (unsigned long)ms, (double)s_kp[i],
             (double)s_ki[i], (double)s_kd[i], r < 0.0f ? "-" : "+", motores_limite_pct());
 }
 
-/* Ganancias del PID de una rueda (solo consola). arg = 0: las del banco. Se
- * aplican desde el siguiente escalon (T_ctrl no las cambia a mitad de uno). */
+/* Ganancias del PID de una rueda (solo consola). arg = 0: las del banco; 4: las
+ * iniciales. Se aplican desde el siguiente escalon (T_ctrl no las cambia a
+ * mitad de uno). */
 static void fijar_ganancias(const comando_t *c, int64_t ahora)
 {
     if (c->origen != ORIGEN_CONSOLA) {
@@ -584,6 +596,12 @@ static void fijar_ganancias(const comando_t *c, int64_t ahora)
     if (c->arg == 0) {
         ganancias_del_banco();
         sup_log(ahora, "PID: ganancias del banco en las 3 ruedas (version %lu)", (unsigned long)s_ver_ganancias);
+        return;
+    }
+    if (c->arg == 4) {
+        ganancias_iniciales();
+        sup_log(ahora, "PID: ganancias iniciales (robot.cpp) en las 3 ruedas (version %lu)",
+                (unsigned long)s_ver_ganancias);
         return;
     }
     int n = c->arg;
@@ -598,7 +616,7 @@ static void fijar_ganancias(const comando_t *c, int64_t ahora)
     s_ver_ganancias++;
     s_fuente_ganancias = 1;
     publicar_ganancias();
-    sup_log(ahora, "PID: rueda %d, %s: Kp %.4f Ki %.4f Kd %.4f (version %lu)%s", n, motores_nombre(n - 1),
+    sup_log(ahora, "PID: rueda %d, %s: Kp %.4f Ki %.5f Kd %.5f (version %lu)%s", n, motores_nombre(n - 1),
             (double)s_kp[n - 1], (double)s_ki[n - 1], (double)s_kd[n - 1], (unsigned long)s_ver_ganancias,
             s_prueba_escalon ? "; se aplican desde el siguiente escalon" : "");
 }
@@ -648,7 +666,7 @@ static void revisar_escalon(int64_t ahora)
     }
     sup_log(ahora, "escalon rueda %d: salida maxima %.1f %%, final %+.1f %%, %lu ms en el limite (%.0f %%)", n,
             (double)m.salida_max, (double)m.salida_final, (unsigned long)m.saturada_ms, (double)r.limite_pct);
-    sup_log(ahora, "escalon rueda %d: Kp %.4f Ki %.4f Kd %.4f; %lu muestras; 'volcar' las escribe en CSV", n,
+    sup_log(ahora, "escalon rueda %d: Kp %.4f Ki %.5f Kd %.5f; %lu muestras; 'volcar' las escribe en CSV", n,
             (double)r.kp, (double)r.ki, (double)r.kd, (unsigned long)r.n);
 }
 
@@ -973,11 +991,11 @@ void tarea_supervisor(void *arg)
     } else {
         sup_log(ahora, "robot: %s; ERROR al configurar los ESC: %s", motores_robot_nombre(), motores_error());
     }
-    /* Ganancias del PID (P5a): las del banco, hasta que la consola o el
-     * autotuning (P5b) las cambien. */
-    ganancias_del_banco();
+    /* Ganancias del PID (P5a): las iniciales de robot.cpp, hasta que la
+     * consola o el autotuning (P5b) las cambien. */
+    ganancias_iniciales();
     if (motores_hay_robot()) {
-        sup_log(ahora, "PID: ganancias del banco (R, L, B): Kp %.4f/%.4f/%.4f, Ki %.4f/%.4f/%.4f, Kd %.4f/%.4f/%.4f",
+        sup_log(ahora, "PID: ganancias iniciales (R, L, B): Kp %.4f/%.4f/%.4f, Ki %.5f/%.5f/%.5f, Kd %.5f/%.5f/%.5f",
                 (double)s_kp[0], (double)s_kp[1], (double)s_kp[2], (double)s_ki[0], (double)s_ki[1],
                 (double)s_ki[2], (double)s_kd[0], (double)s_kd[1], (double)s_kd[2]);
     }

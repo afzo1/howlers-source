@@ -70,6 +70,21 @@ extern const striker::WheelGains kGananciasBanco = {
         {.kp = 2.8562f, .ki = 0.0023f, .kd = 0.0034f},  // trasero (B)
     }},
     .version = 1,
+    .source = 3,
+};
+
+// Ganancias con que arranca el PID: las del banco con menos acción integral
+// (Ki y Kd por el mismo factor) y Kp 1,7 en R y L, probadas en el robot
+// (docs/striker_v3/pruebas/2026-11-29_p5a_ajuste.md). B sigue con las del
+// banco hasta que baje el rizado de su encoder. 'pid inicial' vuelve a estas y
+// 'pid banco', a las del banco.
+extern const striker::WheelGains kGananciasIniciales = {
+    .wheel = {{
+        {.kp = 1.7f, .ki = 0.00114f, .kd = 0.00114f},   // derecho (R): integral × 0,6
+        {.kp = 1.7f, .ki = 0.00165f, .kd = 0.00105f},   // izquierdo (L): integral × 0,5
+        {.kp = 2.8562f, .ki = 0.0023f, .kd = 0.0034f},  // trasero (B): las del banco
+    }},
+    .version = 1,
     .source = 0,
 };
 
@@ -87,6 +102,7 @@ extern const RobotConfig kRobotElegido = {};
 
 // Sin robot no hay PID que correr (las órdenes se rechazan).
 extern const striker::WheelGains kGananciasBanco = {};
+extern const striker::WheelGains kGananciasIniciales = {};
 
 static const char* const kNombresMotor[3] = {"motor 1", "motor 2", "motor 3"};
 

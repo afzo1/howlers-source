@@ -644,6 +644,14 @@ static int cmd_red(int argc, char **argv)
     return 0;
 }
 
+/* De donde salieron las ganancias del PID (fuente_ganancias de ParamStore). */
+static const char *fuente_ganancias(uint8_t f)
+{
+    static const char *const FUENTE[] = {"las iniciales de robot.cpp", "de la consola", "del autotuning",
+                                         "las del banco"};
+    return f < 4 ? FUENTE[f] : "?";
+}
+
 static int cmd_params(int argc, char **argv)
 {
     anotar_comando(argc, argv);
@@ -668,11 +676,10 @@ static int cmd_params(int argc, char **argv)
            p.sim_estimador ? "on" : "off");
     printf("  robot: %s (menuconfig); ordenes de prueba de motor: hasta %d %% y %d ms\n", motores_robot_nombre(),
            motores_limite_pct(), motores_limite_ms());
-    static const char *const FUENTE[] = {"las del banco", "de la consola", "del autotuning"};
     printf("  ganancias del PID (version %lu, %s; 'pid' para cambiarlas):\n", (unsigned long)p.version_ganancias,
-           p.fuente_ganancias < 3 ? FUENTE[p.fuente_ganancias] : "?");
+           fuente_ganancias(p.fuente_ganancias));
     for (int i = 0; i < 3; i++) {
-        printf("    rueda %d, %-15s Kp %.4f  Ki %.4f  Kd %.4f\n", i + 1, motores_nombre(i), (double)p.kp[i],
+        printf("    rueda %d, %-15s Kp %.4f  Ki %.5f  Kd %.5f\n", i + 1, motores_nombre(i), (double)p.kp[i],
                (double)p.ki[i], (double)p.kd[i]);
     }
     return 0;
@@ -905,12 +912,13 @@ static int cmd_pid(int argc, char **argv)
         }
         printf("PID de rueda: forma discreta de pid_ext del banco (beta 0.4, Ts 1 ms), a 1 kHz en T_ctrl.\n");
         printf("Medida: velocidad del encoder con el filtro de 0.99 y otro de 10 Hz, como en el banco.\n");
-        printf("Ganancias (version %lu; se aplican al empezar cada escalon):\n", (unsigned long)p.version_ganancias);
+        printf("Ganancias (version %lu, %s; se aplican al empezar cada escalon):\n",
+               (unsigned long)p.version_ganancias, fuente_ganancias(p.fuente_ganancias));
         for (int i = 0; i < 3; i++) {
-            printf("  rueda %d, %-15s Kp %.4f  Ki %.4f  Kd %.4f\n", i + 1, motores_nombre(i), (double)p.kp[i],
+            printf("  rueda %d, %-15s Kp %.4f  Ki %.5f  Kd %.5f\n", i + 1, motores_nombre(i), (double)p.kp[i],
                    (double)p.ki[i], (double)p.kd[i]);
         }
-        printf("Cambiar: pid <1|2|3> <Kp> <Ki> <Kd>   Volver a las del banco: pid banco\n");
+        printf("Cambiar: pid <1|2|3> <Kp> <Ki> <Kd>   Volver: pid inicial (las de robot.cpp) | pid banco\n");
         return 0;
     }
     comando_t c = {
@@ -921,11 +929,14 @@ static int cmd_pid(int argc, char **argv)
     int n = 0;
     if (argc == 2 && strcmp(argv[1], "banco") == 0) {
         c.arg = 0;
+    } else if (argc == 2 && strcmp(argv[1], "inicial") == 0) {
+        c.arg = 4;
     } else if (argc == 5 && leer_entero(argv[1], &n) && n >= 1 && n <= 3 && leer_real(argv[2], &c.f[0]) &&
                leer_real(argv[3], &c.f[1]) && leer_real(argv[4], &c.f[2])) {
         c.arg = (uint8_t)n;
     } else {
-        printf("Uso: pid | pid <1|2|3> <Kp> <Ki> <Kd> | pid banco   (Kp de 0 a 20; Ki y Kd de 0 a 0.5)\n");
+        printf("Uso: pid | pid <1|2|3> <Kp> <Ki> <Kd> | pid inicial | pid banco   (Kp de 0 a 20; Ki y Kd de 0 a "
+               "0.5)\n");
         return 1;
     }
     if (!supervisor_enviar(&c)) {
@@ -952,7 +963,7 @@ static int cmd_volcar(int argc, char **argv)
         printf("El escalon sigue en curso; espere a que termine.\n");
         return 1;
     }
-    printf("# escalon rueda %d (%s): consigna %+.2f rad/s; Kp %.4f Ki %.4f Kd %.4f; salida hasta %.0f %%; "
+    printf("# escalon rueda %d (%s): consigna %+.2f rad/s; Kp %.4f Ki %.5f Kd %.5f; salida hasta %.0f %%; "
            "%lu muestras; %s\n",
            r.rueda + 1, motores_nombre(r.rueda), (double)r.consigna_rad_s, (double)r.kp, (double)r.ki, (double)r.kd,
            (double)r.limite_pct, (unsigned long)r.n, motores_texto_fin(r.motivo));
@@ -1373,7 +1384,9 @@ void consola_iniciar(void)
         {.command = "prueba_vigilancia", .help = "Solo en calibracion: T_ctrl deja de latir y el ULP reinicia el chip", .func = cmd_prueba_vigilancia},
         {.command = "imu", .help = "IMU TM151: estado, contadores y rumbo (giroscopio) 5 veces por segundo: imu [segundos] (0 = solo estado)", .func = cmd_imu},
         {.command = "escalon", .help = "Escalon de velocidad de una rueda con su PID, solo en calibracion: escalon <1|2|3> <rad/s> [ms]", .func = cmd_escalon},
-        {.command = "pid", .help = "Ganancias del PID de cada rueda: pid | pid <1|2|3> <Kp> <Ki> <Kd> | pid banco", .func = cmd_pid},
+        {.command = "pid",
+         .help = "Ganancias del PID de cada rueda: pid | pid <1|2|3> <Kp> <Ki> <Kd> | pid inicial | pid banco",
+         .func = cmd_pid},
         {.command = "volcar", .help = "Respuesta del ultimo escalon en CSV: volcar [paso_ms]", .func = cmd_volcar},
     };
     for (size_t i = 0; i < sizeof(comandos) / sizeof(comandos[0]); i++) {

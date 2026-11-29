@@ -53,7 +53,6 @@ std::uint32_t s_sin_ronda_ms = 0;
 std::uint32_t s_ronda_vista = 0;  // contador de rondas del ULP en la activacion anterior
 bool s_hay_ronda = false;
 std::uint32_t s_cuenta_estado = 0;
-float s_t_us = 0.0f;  // tiempo del ULP acumulado (para las medias de las órdenes)
 
 // Medida de la orden de prueba en curso (solo T_ctrl).
 struct MedidaEnCurso {
@@ -62,7 +61,10 @@ struct MedidaEnCurso {
     bool en_cola;
     float pos_ini[ENC_N];
     float pos_cola[ENC_N];
-    float t_cola_us;
+    // Ciclos del ULP de la muestra con que empieza la cola. Antes se sumaba el
+    // tiempo en un float de µs: tras ~4,8 h encendida, sumar 1000 µs ya no lo
+    // cambiaba y la media salía disparatada (registro 2026-11-29_p5a_ajuste).
+    std::uint32_t t_cola_ciclos;
     std::uint16_t mv_min[ENC_N];
     std::uint16_t mv_max[ENC_N];
 };
@@ -78,14 +80,16 @@ volatile bool s_cortar_latido = false;
 volatile std::uint32_t s_perdidas_ulp = 0;
 volatile std::uint32_t s_sin_ronda_total = 0;
 
-void IRAM_ATTR publicarMedida(float pos_fin[ENC_N], float t_fin_us)
+void IRAM_ATTR publicarMedida(float pos_fin[ENC_N], std::uint32_t t_fin_ciclos)
 {
     enc_medida_t m{};
     m.seq = s_med.seq;
-    m.con_cola = s_med.en_cola && t_fin_us > s_med.t_cola_us;
+    const std::uint32_t ciclos = t_fin_ciclos - s_med.t_cola_ciclos;  // vale aunque el contador dé la vuelta
+    m.con_cola = s_med.en_cola && ciclos != 0;
+    const float dur_us = m.con_cola ? ulp_enc_us(ciclos) : 0.0f;
     for (int i = 0; i < ENC_N; i++) {
         if (m.con_cola) {
-            m.rad_s[i] = (pos_fin[i] - s_med.pos_cola[i]) * 1e6f / (t_fin_us - s_med.t_cola_us);
+            m.rad_s[i] = (pos_fin[i] - s_med.pos_cola[i]) * 1e6f / dur_us;
         }
         m.vueltas[i] = (pos_fin[i] - s_med.pos_ini[i]) / kDosPi;
         m.mv_min[i] = s_med.mv_min[i];
@@ -107,7 +111,7 @@ void IRAM_ATTR seguirOrden(std::uint32_t ahora_ms, std::uint32_t seq, std::uint3
         pos[i] = s_est.wheel(static_cast<std::size_t>(i)).position_rad;
     }
     if (s_med.seq != 0 && seq != s_med.seq) {
-        publicarMedida(pos, s_t_us);  // terminó (o la reemplazó otra)
+        publicarMedida(pos, s_ultima.ccount);  // terminó (o la reemplazó otra)
         s_med.seq = 0;
     }
     if (seq != 0 && s_med.seq == 0) {
@@ -133,7 +137,7 @@ void IRAM_ATTR seguirOrden(std::uint32_t ahora_ms, std::uint32_t seq, std::uint3
     }
     if (!s_med.en_cola && static_cast<std::int32_t>(ahora_ms - s_med.t_cola_ms) >= 0) {
         s_med.en_cola = true;
-        s_med.t_cola_us = s_t_us;
+        s_med.t_cola_ciclos = s_ultima.ccount;
         for (int i = 0; i < ENC_N; i++) {
             s_med.pos_cola[i] = pos[i];
         }
@@ -246,7 +250,6 @@ extern "C" bool IRAM_ATTR encoders_ciclo(std::uint32_t ahora_ms, std::uint32_t s
         }
         if (s_hay_ultima) {
             const float dt_us = ulp_enc_us(m.ccount - s_ultima.ccount);
-            s_t_us += dt_us;
             striker::PerWheel<std::uint16_t> v{{mv[0], mv[1], mv[2]}};
             s_est.update(v, m.invalidos, dt_us * 1e-6f);
         }

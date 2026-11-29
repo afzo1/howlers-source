@@ -12,9 +12,13 @@
 /// RobotConfig del robot elegido (variant Unknown si es "ninguno").
 extern const striker::RobotConfig kRobotElegido;
 
-/// Ganancias por defecto del PID de cada rueda (R, L, B): las del banco de
-/// autotuning para Striker 1 (P5a); en cero sin robot.
+/// Ganancias del PID de cada rueda (R, L, B) del banco de autotuning para
+/// Striker 1 (P5a); en cero sin robot. 'pid banco' vuelve a estas.
 extern const striker::WheelGains kGananciasBanco;
+
+/// Ganancias con que arranca el PID de cada rueda (R, L, B): las del banco
+/// ajustadas a mano en el robot; en cero sin robot. 'pid inicial' vuelve a estas.
+extern const striker::WheelGains kGananciasIniciales;
 
 /// Nombre corto del robot: "ninguno" o "Striker 1".
 const char* robot_nombre();

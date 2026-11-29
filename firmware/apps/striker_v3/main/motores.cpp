@@ -224,7 +224,7 @@ extern "C" const char* motores_nombre(int i)
 
 extern "C" bool motores_iniciar(void)
 {
-    s_ganancias = kGananciasBanco;  // hasta que T_supervisor publique en mb_gains
+    s_ganancias = kGananciasIniciales;  // hasta que T_supervisor publique en mb_gains
     if (!motores_hay_robot()) {
         s_inicio_ok = true;  // nada que configurar: ningún pin se toca
         return true;
@@ -415,6 +415,14 @@ extern "C" const char* motores_texto_fin(std::uint8_t motivo)
 extern "C" void motores_ganancias_banco(int i, float* kp, float* ki, float* kd)
 {
     const striker::PidGains& g = kGananciasBanco.wheel[static_cast<std::size_t>(i)];
+    *kp = g.kp;
+    *ki = g.ki;
+    *kd = g.kd;
+}
+
+extern "C" void motores_ganancias_iniciales(int i, float* kp, float* ki, float* kd)
+{
+    const striker::PidGains& g = kGananciasIniciales.wheel[static_cast<std::size_t>(i)];
     *kp = g.kp;
     *ki = g.ki;
     *kd = g.kd;

@@ -131,7 +131,7 @@ struct PidGains {
 struct WheelGains {
     PerWheel<PidGains> wheel{};
     std::uint32_t version{};
-    std::uint8_t source{};  ///< 0 = por defecto, 1 = manual, 2 = autotuning.
+    std::uint8_t source{};  ///< 0 = por defecto, 1 = manual, 2 = autotuning, 3 = las del banco.
 };
 
 /// Muestra de 1 kHz para el servidor de autotuning. Mismo formato de 64 bytes
