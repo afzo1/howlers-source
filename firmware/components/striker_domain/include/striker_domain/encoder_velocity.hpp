@@ -51,6 +51,11 @@ public:
         float angle_rad{};      ///< ángulo del eje del encoder, [0, 2π), sin signo ni reducción
         float velocity_rad_s{}; ///< velocidad filtrada de la rueda, con signo
         float position_rad{};   ///< giro acumulado de la rueda desde el arranque, con signo
+        /// La misma posición sin perder precisión (P6b): vueltas enteras más el giro
+        /// dentro de la vuelta, en [0, 2π). En float, sumar giros de 0,01 rad a un
+        /// position_rad de miles de rad redondea cada suma; turn_rad nunca crece.
+        std::int32_t turns{};
+        float turn_rad{};
         std::uint32_t rejected{};  ///< muestras descartadas (salto imposible o inválida)
         std::uint32_t resyncs{};   ///< veces que se resincronizó tras varios rechazos
     };
@@ -68,6 +73,13 @@ public:
 
     /// Ángulo del eje del encoder en [0, 2π) para una tensión (mV).
     static float angleFromMv(std::uint16_t mv, const EncoderRange& r) noexcept;
+
+    /// Giro de la rueda entre dos lecturas de (turns, turn_rad): la parte entera es
+    /// exacta, así que no depende de cuánto haya girado la rueda desde el arranque.
+    static float turnsDelta(std::int32_t turns1, float rad1, std::int32_t turns0, float rad0) noexcept
+    {
+        return static_cast<float>(turns1 - turns0) * 6.28318530717959f + (rad1 - rad0);
+    }
 
 private:
     struct State {

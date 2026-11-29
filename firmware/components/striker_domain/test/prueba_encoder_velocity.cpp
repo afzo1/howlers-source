@@ -191,6 +191,40 @@ void pruebaResincronizar()
 
 }  // namespace
 
+// P6b: tras 15 minutos a ~10 rad/s (~9 000 rad), turns + turn_rad sigue el giro
+// real con el error de un paso del ADC; position_rad (float) redondea cada suma.
+void pruebaPosicionLarga()
+{
+    EncoderVelocity ev(configBase());
+    const double w[3] = {10.3, -9.7, 7.1};
+    double ang[3] = {0.3, 4.0, 6.0};
+    girar(ev, w, 0.2, 0.0, ang);
+    double a0[3];
+    std::int32_t t0[3];
+    float r0[3];
+    float p0[3];
+    for (std::size_t i = 0; i < 3; i++) {
+        a0[i] = ang[i];
+        t0[i] = ev.wheel(i).turns;
+        r0[i] = ev.wheel(i).turn_rad;
+        p0[i] = ev.wheel(i).position_rad;
+    }
+    girar(ev, w, 900.0, 0.0, ang);
+    for (std::size_t i = 0; i < 3; i++) {
+        const auto& r = ev.wheel(i);
+        const double real = ang[i] - a0[i];
+        const double vueltas = EncoderVelocity::turnsDelta(r.turns, r.turn_rad, t0[i], r0[i]);
+        const double flotante = static_cast<double>(r.position_rad - p0[i]);
+        char texto[160];
+        std::snprintf(texto, sizeof(texto),
+                      "rueda %zu: giro real %.3f rad; con vueltas, error %.4f rad; position_rad, error %.3f rad",
+                      i, real, vueltas - real, flotante - real);
+        std::printf("%s\n", texto);
+        revisar(std::fabs(vueltas - real) < 0.01, texto);
+        revisar(r.turn_rad >= 0.0f && r.turn_rad <= 6.2831855f, "turn_rad dentro de una vuelta");
+    }
+}
+
 int main()
 {
     pruebaAngulo();
@@ -199,6 +233,7 @@ int main()
     pruebaLecturaMala();
     pruebaSignoYReduccion();
     pruebaResincronizar();
+    pruebaPosicionLarga();
     if (g_fallas != 0) {
         std::printf("prueba_encoder_velocity: %d fallas\n", g_fallas);
         return 1;

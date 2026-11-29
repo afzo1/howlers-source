@@ -101,6 +101,14 @@ STRIKER_LAZO void EncoderVelocity::update(const PerWheel<std::uint16_t>& mv, std
         const float k = static_cast<float>(cfg_.sign[i]) / cfg_.gear_ratio;
         const float giro = d * k;  // giro de la rueda, con signo
         w.position_rad += giro;
+        w.turn_rad += giro;  // |giro| ≤ max_step_rad < 2π: a lo sumo una vuelta por muestra
+        if (w.turn_rad >= kDosPi) {
+            w.turn_rad -= kDosPi;
+            w.turns++;
+        } else if (w.turn_rad < 0.0f) {
+            w.turn_rad += kDosPi;
+            w.turns--;
+        }
         const float medida = giro / dt;
         w.velocity_rad_s = cfg_.beta * w.velocity_rad_s + (1.0f - cfg_.beta) * medida;
     }

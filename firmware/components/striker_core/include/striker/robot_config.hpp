@@ -55,7 +55,11 @@ struct WheelGeometry {
     float base_radius_m{};             ///< Del centro del robot al punto de contacto.
     PerWheel<float> wheel_angle_rad{}; ///< Posición angular de cada rueda.
     float gear_ratio{1.0f};            ///< Vueltas del eje con encoder por vuelta de rueda.
+    /// (E2, P6b) +1 si la orden + del motor empuja el robot en sentido antihorario
+    /// visto desde arriba; lo usa la cinemática (OmniKinematics).
     PerWheel<std::int8_t> motor_sign{{1, 1, 1}};
+    /// +1 si el ángulo del encoder sube con la orden + del motor; lo usa
+    /// EncoderVelocity junto con gear_ratio.
     PerWheel<std::int8_t> encoder_sign{{1, 1, 1}};
 };
 

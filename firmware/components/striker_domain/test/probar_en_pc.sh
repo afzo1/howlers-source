@@ -48,3 +48,10 @@ c++ "${banderas[@]}" -I"$core" -I"$dom/include" "$aqui/prueba_stall_detector.cpp
     "$dom/src/stall_detector.cpp" "$dom/src/pid_ext.cpp" "$dom/src/excitation_trajectory.cpp" \
     -o "$tmp/prueba_stall_detector"
 "$tmp/prueba_stall_detector" "$aqui/datos/atasco_guia11_rueda_l.csv"
+
+# Navegación (P6b): cinemática (contra cal_lin_to_ang_velocity de mov_calculation.c,
+# ya compilado arriba), EKF, rutas, seguidor y las rutas del plan en lazo cerrado.
+c++ "${banderas[@]}" -I"$core" -I"$dom/include" "$aqui/prueba_navegacion.cpp" \
+    "$dom/src/omni_kinematics.cpp" "$dom/src/pose_ekf.cpp" "$dom/src/route_trajectory.cpp" \
+    "$dom/src/pose_tracker.cpp" "$tmp/mov_calculation_banco.o" -o "$tmp/prueba_navegacion"
+"$tmp/prueba_navegacion"
