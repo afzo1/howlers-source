@@ -92,7 +92,14 @@ bool at_enviar(int s, const void *datos, size_t n);
  * vencio la espera; -3 = se corto. */
 int at_recibir_respuesta(int s, at_respuesta_t *r, uint32_t espera_ms, volatile bool *cortar);
 
+/* Cierre en el acto (al cortar una sesion). */
 void at_cerrar(int s);
+
+/* Cierre ordenado al terminar: avisa el fin de los datos (FIN), descarta lo
+ * que llegue (los ACK de data_logger_server.py) hasta que el servidor cierre o
+ * pasen espera_ms, y cierra. Cerrar con datos sin leer hace que la pila TCP
+ * mande un RST y el servidor pierda lo que aun no proceso. */
+void at_cerrar_ordenado(int s, uint32_t espera_ms);
 
 #ifdef __cplusplus
 }

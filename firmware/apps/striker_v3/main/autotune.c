@@ -16,6 +16,7 @@
 #define ESPERA_CONEXION_MS 5000
 #define ESPERA_ENVIO_MS 3000
 #define ESPERA_RESPUESTA_MS 30000 /* como telemetry_receive_pid del banco */
+#define ESPERA_CIERRE_MS 5000      /* a que el servidor procese lo que queda */
 #define BYTES_LOTE (AT_LOTE_MAX * AT_MUESTRA)
 
 enum { ORDEN_CONECTAR = 0, ORDEN_FIN_CORRIDA, ORDEN_CERRAR };
@@ -66,6 +67,16 @@ static void avisar(uint8_t ev, uint32_t sesion, int16_t valor)
 static void cerrar_socket(void)
 {
     at_cerrar(s_sock);
+    s_sock = -1;
+    taskENTER_CRITICAL(&s_mux);
+    s_estado.conectado = false;
+    taskEXIT_CRITICAL(&s_mux);
+}
+
+/* Al terminar bien: el servidor procesa todo antes de que se cierre. */
+static void cerrar_ordenado(void)
+{
+    at_cerrar_ordenado(s_sock, ESPERA_CIERRE_MS);
     s_sock = -1;
     taskENTER_CRITICAL(&s_mux);
     s_estado.conectado = false;
@@ -137,7 +148,7 @@ static void fin_corrida(void)
         return;
     }
     if (s_solo_datos) {
-        cerrar_socket();
+        cerrar_ordenado();
         avisar(AT_EV_DATOS_LISTOS, s_sesion, 0);
         return;
     }
@@ -163,6 +174,9 @@ static void fin_corrida(void)
     s_resultado = r;
     s_resultado_sesion = s_sesion;
     taskEXIT_CRITICAL(&s_mux);
+    if (r.convergio) {
+        cerrar_ordenado(); /* ultima respuesta: la sesion termina */
+    }
     avisar(AT_EV_GANANCIAS, s_sesion, 0);
 }
 

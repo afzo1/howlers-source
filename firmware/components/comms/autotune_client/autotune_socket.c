@@ -136,6 +136,31 @@ int at_recibir_respuesta(int s, at_respuesta_t *r, uint32_t espera_ms, volatile 
     }
 }
 
+void at_cerrar_ordenado(int s, uint32_t espera_ms)
+{
+    if (s < 0) {
+        return;
+    }
+    shutdown(s, SHUT_WR); /* FIN: el servidor lee todo lo enviado y cierra */
+    poner_espera(s, SO_RCVTIMEO, TROZO_ESPERA_MS);
+    uint8_t basura[64];
+    uint32_t esperado = 0;
+    for (;;) {
+        int k = recv(s, basura, sizeof(basura), 0);
+        if (k > 0) {
+            continue;
+        }
+        if (k == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
+            break; /* el servidor cerro (o el socket fallo) */
+        }
+        esperado += TROZO_ESPERA_MS;
+        if (esperado >= espera_ms) {
+            break;
+        }
+    }
+    close(s);
+}
+
 void at_cerrar(int s)
 {
     if (s >= 0) {
