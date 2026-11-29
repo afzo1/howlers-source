@@ -18,6 +18,16 @@ using striker::RobotVariant;
 
 static_assert(CONFIG_STRIKER_MOTOR_MAX_PCT >= 5 && CONFIG_STRIKER_MOTOR_MAX_PCT <= 30,
               "limite de potencia fuera del rango de las pruebas del robot (5 a 30 %)");
+static_assert(CONFIG_STRIKER_AUTOTUNE_MAX_PCT >= 10 && CONFIG_STRIKER_AUTOTUNE_MAX_PCT <= 80,
+              "techo de potencia de Autotune fuera de rango (10 a 80 %)");
+
+// Saturación de EscMotors: el mayor de los límites por modo. Cada orden se
+// limita antes en T_ctrl a su propio límite: las pruebas de motor y los
+// escalones a CONFIG_STRIKER_MOTOR_MAX_PCT (≤ 30 %) y el autotuning al que pide
+// cada sesión, nunca por encima de CONFIG_STRIKER_AUTOTUNE_MAX_PCT (P5b).
+constexpr int kTechoEsc = (CONFIG_STRIKER_AUTOTUNE_MAX_PCT > CONFIG_STRIKER_MOTOR_MAX_PCT)
+                              ? CONFIG_STRIKER_AUTOTUNE_MAX_PCT
+                              : CONFIG_STRIKER_MOTOR_MAX_PCT;
 
 extern const RobotConfig kRobotElegido = {
     .variant = RobotVariant::S1,
@@ -56,7 +66,7 @@ extern const RobotConfig kRobotElegido = {
     // Geometría (radio de rueda, radio de la base, ángulos, signos): se mide en
     // P6b. Los signos quedan en +1: en el robot, cada motor mueve su encoder
     // con signo + hacia adelante (registro del 2026-11-28).
-    .limits = {.max_duty_pct = static_cast<float>(CONFIG_STRIKER_MOTOR_MAX_PCT)},
+    .limits = {.max_duty_pct = static_cast<float>(kTechoEsc)},
 };
 
 // Ganancias del PID de cada rueda del banco de autotuning

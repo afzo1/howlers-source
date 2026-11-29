@@ -17,6 +17,7 @@
 #include "esp_netif.h"
 #include "nvs_flash.h"
 
+#include "almacen.h"
 #include "consola.h"
 #include "encoders.h"
 #include "imu.h"
@@ -45,6 +46,7 @@ void app_main(void)
 {
     printf("\nStriker v3 (P5b: autotuning). Robot de menuconfig: %s.\n", motores_robot_nombre());
     iniciar_nvs();
+    almacen_iniciar(); /* P5b: "nvs_striker", para las ganancias */
     /* Pila de red y bucle de eventos: antes de las tareas que abren sockets. */
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());

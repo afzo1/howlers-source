@@ -37,6 +37,7 @@
 #include "primitivas.h"
 #include "red.h"
 #include "supervisor.h"
+#include "almacen.h"
 #include "tareas.h"
 
 #define GPTIMER_HZ     10000000u /* 10 MHz: 0,1 us por cuenta */
@@ -57,7 +58,7 @@ enum { T_CTRL, T_IMU, T_NAV, T_RANGE, T_SUPERVISOR, T_NET, T_TELEMETRY, T_AUTOTU
 #define PILA_NET   4096
 #define PILA_TEL   4096
 #define PILA_AUTO  6144 /* sockets de lwIP (connect, select, send, recv) */
-#define PILA_STO   3072
+#define PILA_STO   4096 /* nvs_set_blob y nvs_commit (P5b) */
 
 #define TAREA(nom, nuc, prio, per, desf, pila_b)                                                         \
     {                                                                                                    \
@@ -322,7 +323,7 @@ static void tarea_por_eventos(void *arg)
     (void)arg;
     xEventGroupWaitBits(eg_system, EG_INICIO_LISTO, pdFALSE, pdTRUE, portMAX_DELAY);
     for (;;) {
-        /* Sin eventos todavia (autotuning y NVS llegan en los paquetes siguientes). */
+        /* Ninguna tarea usa esto ya (T_autotune y T_storage tienen su cuerpo). */
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     }
 }
@@ -363,6 +364,9 @@ void tareas_crear(void)
             break;
         case T_AUTOTUNE:
             funcion = autotune_tarea; /* P5b */
+            break;
+        case T_STORAGE:
+            funcion = almacen_tarea; /* P5b: ganancias en NVS */
             break;
         default:
             funcion = s_tareas[i].periodo_ms ? tarea_periodica : tarea_por_eventos;

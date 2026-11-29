@@ -42,6 +42,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "almacen.h"
 #include "autotune.h"
 #include "encoders.h"
 #include "imu.h"
@@ -114,6 +115,15 @@ static int64_t s_escalon_hasta_us;
 static float s_kp[3], s_ki[3], s_kd[3];
 static uint32_t s_ver_ganancias;
 static uint8_t s_fuente_ganancias;  /* 0 = iniciales, 1 = consola, 2 = autotuning (P5b), 3 = banco */
+/* Guardado en NVS (P5b): las ganancias se escriben en Idle, con los motores
+ * desarmados y 2 s despues del ultimo cambio; T_storage hace la escritura. */
+#define GUARDAR_TRAS_US 2000000
+/* Autotune sin limite pedido: 30 %, como en la guia 9 (D29). */
+#define AUTOTUNE_LIMITE_DEFECTO 30
+#define ESPERA_GUARDADO_US 10000000
+static int64_t s_cambio_ganancias_us;
+static uint32_t s_ver_pedida;
+static int64_t s_pedido_us;
 
 /* Sesion de autotuning (P5b, D38). La dirige T_supervisor: T_autotune habla
  * con el servidor y T_ctrl recorre la trayectoria. */
@@ -317,14 +327,14 @@ static uint32_t escribir_orden_velocidad(int rueda, float consigna, uint32_t dur
     return o.seq;
 }
 
-static uint32_t escribir_orden_autotune(float escala)
+static uint32_t escribir_orden_autotune(float escala, int limite)
 {
     orden_motor_t o = {
         .seq = ++s_seq_buzon_motor,
         .duracion_ms = motores_duracion_autotune_ms() + 100, /* la termina antes la trayectoria */
         .tipo = ORDEN_AUTOTUNE,
         .consigna_rad_s = escala,
-        .limite_pct = (float)motores_limite_autotune_pct(),
+        .limite_pct = (float)limite, /* T_ctrl lo recorta al techo de menuconfig */
     };
     xQueueOverwrite(mb_motor_test, &o);
     return o.seq;
@@ -335,6 +345,29 @@ static void publicar_ganancias(void)
 {
     motores_publicar_ganancias(s_kp, s_ki, s_kd, s_ver_ganancias, s_fuente_ganancias);
     guardar_params();
+    s_cambio_ganancias_us = esp_timer_get_time();
+}
+
+/* Pide a T_storage guardar las ganancias si cambiaron: solo en Idle, con los
+ * motores desarmados y 2 s despues del ultimo cambio (asi una serie de 'pid'
+ * se escribe una vez). Si T_storage no la escribio en 10 s, se pide otra vez;
+ * si fallo, se espera al proximo cambio. */
+static void revisar_guardado(int64_t ahora)
+{
+    const uint32_t v = s_ver_ganancias;
+    if (v == almacen_version_guardada() || v == almacen_version_fallida()) {
+        return;
+    }
+    if (s_modo != MODO_IDLE || motores_armados() || ahora - s_cambio_ganancias_us < GUARDAR_TRAS_US) {
+        return;
+    }
+    if (v == s_ver_pedida && ahora - s_pedido_us < ESPERA_GUARDADO_US) {
+        return; /* pedido en curso */
+    }
+    if (almacen_pedir_guardar_ganancias(v)) {
+        s_ver_pedida = v;
+        s_pedido_us = ahora;
+    }
 }
 
 /* Las del banco para las tres ruedas. */
@@ -898,7 +931,7 @@ static void at_terminar(int64_t ahora, bool ok, const char *texto)
 /* Pasada de la trayectoria de excitacion en T_ctrl. */
 static void at_correr(int64_t ahora)
 {
-    uint32_t seq = escribir_orden_autotune(s_at.escala);
+    uint32_t seq = escribir_orden_autotune(s_at.escala, s_at.limite);
     s_prueba_activa = true;
     s_prueba_escalon = false;
     s_prueba_autotune = true;
@@ -909,8 +942,8 @@ static void at_correr(int64_t ahora)
     sup_log(ahora,
             "autotune: pasada %d, trayectoria del banco (%.1f s, escala %.2f, potencia de -%d a +%d %%); PID Kp "
             "%.4f/%.4f/%.4f, Ki %.5f/%.5f/%.5f, Kd %.5f/%.5f/%.5f (R/L/B)",
-            s_at.pasada, (double)motores_duracion_autotune_ms() / 1000.0, (double)s_at.escala,
-            motores_limite_autotune_pct(), motores_limite_autotune_pct(), (double)s_kp[0], (double)s_kp[1],
+            s_at.pasada, (double)motores_duracion_autotune_ms() / 1000.0, (double)s_at.escala, s_at.limite,
+            s_at.limite, (double)s_kp[0], (double)s_kp[1],
             (double)s_kp[2], (double)s_ki[0], (double)s_ki[1], (double)s_ki[2], (double)s_kd[0], (double)s_kd[1],
             (double)s_kd[2]);
 }
@@ -941,6 +974,11 @@ static void pedir_autotune(const comando_t *c, int64_t ahora)
 {
     const char *quien = (c->origen == ORIGEN_RED) ? "PC" : "consola";
     const float escala = c->f[0];
+    /* Limite de la sesion (f[1]); 0 = el de siempre, 30 % (o el techo de
+     * menuconfig si es menor). Nunca pasa del techo. */
+    const int techo = motores_limite_autotune_pct();
+    const int limite = (c->f[1] == 0.0f) ? (techo < AUTOTUNE_LIMITE_DEFECTO ? techo : AUTOTUNE_LIMITE_DEFECTO)
+                                         : (int)c->f[1];
     const char *motivo = NULL;
     if (!motores_hay_robot()) {
         motivo = "sin robot: elija Striker 1 en menuconfig";
@@ -956,6 +994,8 @@ static void pedir_autotune(const comando_t *c, int64_t ahora)
         motivo = "falta la IP del servidor";
     } else if (!(escala >= 0.1f && escala <= 1.0f)) {
         motivo = "escala fuera de rango (0.1 a 1)";
+    } else if (!(c->f[1] == 0.0f || (c->f[1] == (float)limite && limite >= 10 && limite <= techo))) {
+        motivo = "limite de potencia fuera de rango (10 al techo de menuconfig, entero)";
     }
     if (motivo != NULL) {
         sup_log(ahora, "%s pide autotune: rechazado (%s); sigue en %s", quien, motivo, modos_nombre(s_modo));
@@ -974,6 +1014,7 @@ static void pedir_autotune(const comando_t *c, int64_t ahora)
     s_at.ip = c->ip_servidor;
     s_at.puerto = (uint16_t)CONFIG_STRIKER_AUTOTUNE_PUERTO;
     s_at.escala = escala;
+    s_at.limite = limite;
     s_at.solo_datos = (c->arg == 1);
     taskEXIT_CRITICAL(&s_at_mux);
     char ip[16];
@@ -1279,11 +1320,23 @@ void tarea_supervisor(void *arg)
     } else {
         sup_log(ahora, "robot: %s; ERROR al configurar los ESC: %s", motores_robot_nombre(), motores_error());
     }
-    /* Ganancias del PID (P5a): las iniciales de robot.cpp, hasta que la
-     * consola o el autotuning (P5b) las cambien. */
-    ganancias_iniciales();
+    /* Ganancias del PID: las guardadas en NVS (P5b) si hay; si no, las
+     * iniciales de robot.cpp. Las del arranque no se vuelven a escribir. */
+    uint8_t fuente_nvs = 0;
+    const bool de_nvs = motores_hay_robot() && almacen_cargar_ganancias(s_kp, s_ki, s_kd, &fuente_nvs);
+    if (de_nvs) {
+        s_ver_ganancias++;
+        s_fuente_ganancias = fuente_nvs;
+        publicar_ganancias();
+    } else {
+        ganancias_iniciales();
+    }
+    almacen_marcar_guardada(s_ver_ganancias);
     if (motores_hay_robot()) {
-        sup_log(ahora, "PID: ganancias iniciales (R, L, B): Kp %.4f/%.4f/%.4f, Ki %.5f/%.5f/%.5f, Kd %.5f/%.5f/%.5f",
+        static const char *const FUENTE[] = {"iniciales", "de la consola", "del autotuning", "del banco"};
+        sup_log(ahora,
+                "PID: ganancias %s%s (R, L, B): Kp %.4f/%.4f/%.4f, Ki %.5f/%.5f/%.5f, Kd %.5f/%.5f/%.5f",
+                de_nvs ? "guardadas en NVS, " : "iniciales", de_nvs ? FUENTE[s_fuente_ganancias & 3] : "",
                 (double)s_kp[0], (double)s_kp[1], (double)s_kp[2], (double)s_ki[0], (double)s_ki[1],
                 (double)s_ki[2], (double)s_kd[0], (double)s_kd[1], (double)s_kd[2]);
     }
@@ -1386,6 +1439,7 @@ void tarea_supervisor(void *arg)
         revisar_prueba(esp_timer_get_time());
         revisar_medida(esp_timer_get_time());
         revisar_escalon(esp_timer_get_time());
+        revisar_guardado(esp_timer_get_time());
         revisar_prueba_vigilancia(esp_timer_get_time());
         revisar_autotune(esp_timer_get_time());
         if (encoders_hay() && esp_timer_get_time() >= s_proxima_cal_us) {

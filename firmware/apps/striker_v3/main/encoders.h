@@ -45,6 +45,10 @@ bool encoders_ciclo(uint32_t ahora_ms, uint32_t seq_orden, uint32_t restante_ms)
  * robot: 0. */
 void encoders_velocidades(float v[ENC_N]);
 
+/* T_ctrl (IRAM): giro acumulado de cada rueda en rad desde el arranque, sin
+ * filtrar (para el registro del escalon). Sin robot: 0. */
+void encoders_posiciones(float p[ENC_N]);
+
 /* Rondas frescas (sin UlpLost). Sin robot: false. */
 bool encoders_ok(void);
 

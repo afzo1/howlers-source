@@ -153,7 +153,9 @@ bool motores_registro(motores_registro_t *r);
  * false si el registro es de otra orden, no ha terminado o es muy corto. */
 bool motores_metricas(uint32_t seq, motores_registro_t *r, escalon_metricas_t *m);
 /* Consola: muestra i del registro 'version'. false si ya cambio o i >= n. */
-bool motores_muestra(uint32_t version, uint32_t i, float *medida_rad_s, float *salida_pct);
+/* giro_rad: cuanto giro la rueda desde el inicio del escalon, sin filtrar
+ * (centesimas de rad; hasta +-327 rad). */
+bool motores_muestra(uint32_t version, uint32_t i, float *medida_rad_s, float *salida_pct, float *giro_rad);
 
 #ifdef __cplusplus
 }

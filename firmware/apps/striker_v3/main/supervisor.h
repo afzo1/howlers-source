@@ -97,6 +97,7 @@ typedef struct {
     uint32_t ip;    /* del servidor, en el orden de la red */
     uint16_t puerto;
     float escala;
+    int limite;     /* potencia maxima de la sesion, % (P5b, segunda parte) */
     bool hay_resultado; /* ultima respuesta del servidor */
     bool aceptadas;
     uint8_t iteracion;

@@ -76,10 +76,15 @@ volatile std::uint32_t s_at_muestras = 0;
 volatile std::uint32_t s_at_perdidas = 0;
 
 // Registro del último escalón: lo escribe T_ctrl; la cabecera se copia con un
-// seqlock (s_reg_seq impar mientras T_ctrl la cambia). En RAM interna (20 KB
-// con 5 s), como todo lo que toca el lazo.
+// seqlock (s_reg_seq impar mientras T_ctrl la cambia). En RAM interna (30 KB
+// con 5 s), como todo lo que toca el lazo. s_reg_giro es el giro de la rueda
+// desde el inicio, sin filtrar: un salto de la medida se ve ahí en una sola
+// muestra, y un giro de verdad, como una curva (P5b, punto 4 de la guía 9).
 std::int16_t s_reg_med[kRegMax];
 std::int16_t s_reg_sal[kRegMax];
+std::int16_t s_reg_giro[kRegMax];
+float s_reg_pos0 = 0.0f;
+float s_pos[3];  // giro acumulado de cada rueda (rad), leído en cada ciclo
 motores_registro_t s_reg{};
 volatile std::uint32_t s_reg_seq = 0;
 bool s_reg_abierto = false;
@@ -136,6 +141,7 @@ void IRAM_ATTR registroIniciar(const striker::PidGains& g, float lim)
     s_reg.kd = g.kd;
     s_reg.n = 0;
     regCerrar();
+    s_reg_pos0 = s_pos[s_prueba.rueda];
     s_reg_abierto = true;
 }
 
@@ -147,6 +153,7 @@ void IRAM_ATTR registroAnotar(float y, float u)
     }
     s_reg_med[n] = centesimas(y);
     s_reg_sal[n] = centesimas(u);
+    s_reg_giro[n] = centesimas(s_pos[s_reg.rueda] - s_reg_pos0);
     regAbrir();
     s_reg.n = n + 1;
     regCerrar();
@@ -363,6 +370,7 @@ extern "C" void IRAM_ATTR motores_ciclo(std::uint32_t ahora_ms)
     // un escalón ya esté al día.
     float v[3];
     encoders_velocidades(v);
+    encoders_posiciones(s_pos);
     for (int i = 0; i < 3; i++) {
         s_medida[i] = kBetaPid * s_medida[i] + (1.0f - kBetaPid) * v[i];
     }
@@ -376,7 +384,14 @@ extern "C" void IRAM_ATTR motores_ciclo(std::uint32_t ahora_ms)
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     const bool activa = prueba_motor_paso(&s_prueba, hay ? &orden : nullptr, s_motores.armed(), ahora_ms, pct);
     registroCerrarSiTermino();  // la anterior terminó o la reemplazó esta
-    if (activa && s_prueba.tipo == ORDEN_VELOCIDAD) {
+    if (activa && s_prueba.tipo == ORDEN_POTENCIA) {
+        // EscMotors satura al techo de Autotune, que puede pasar de 30 %: las
+        // órdenes de potencia fija se recortan aquí a su propio límite.
+        for (int i = 0; i < 3; i++) {
+            pct[i] = (pct[i] > kLimiteMax) ? kLimiteMax : pct[i];
+            pct[i] = (pct[i] < -kLimiteMax) ? -kLimiteMax : pct[i];
+        }
+    } else if (activa && s_prueba.tipo == ORDEN_VELOCIDAD) {
         pct[s_prueba.rueda] = pasoVelocidad();
         registroCerrarSiTermino();  // se detuvo en este paso
     } else if (activa && s_prueba.tipo == ORDEN_AUTOTUNE) {
@@ -587,7 +602,8 @@ extern "C" bool motores_metricas(std::uint32_t seq, motores_registro_t* r, escal
     return ok && despues.version == r->version;  // nadie empezó otro mientras tanto
 }
 
-extern "C" bool motores_muestra(std::uint32_t version, std::uint32_t i, float* medida_rad_s, float* salida_pct)
+extern "C" bool motores_muestra(std::uint32_t version, std::uint32_t i, float* medida_rad_s, float* salida_pct,
+                                float* giro_rad)
 {
     motores_registro_t a;
     motores_registro(&a);
@@ -596,6 +612,7 @@ extern "C" bool motores_muestra(std::uint32_t version, std::uint32_t i, float* m
     }
     const std::int16_t y = s_reg_med[i];
     const std::int16_t u = s_reg_sal[i];
+    const std::int16_t g = s_reg_giro[i];
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     motores_registro_t b;
     motores_registro(&b);
@@ -604,5 +621,6 @@ extern "C" bool motores_muestra(std::uint32_t version, std::uint32_t i, float* m
     }
     *medida_rad_s = static_cast<float>(y) * MOTORES_REG_ESCALA;
     *salida_pct = static_cast<float>(u) * MOTORES_REG_ESCALA;
+    *giro_rad = static_cast<float>(g) * MOTORES_REG_ESCALA;
     return true;
 }

@@ -295,6 +295,13 @@ extern "C" void IRAM_ATTR encoders_velocidades(float v[ENC_N])
     }
 }
 
+extern "C" void IRAM_ATTR encoders_posiciones(float p[ENC_N])
+{
+    for (int i = 0; i < ENC_N; i++) {
+        p[i] = (s_hay && s_inicio_ok) ? s_est.wheel(static_cast<std::size_t>(i)).position_rad : 0.0f;
+    }
+}
+
 extern "C" bool encoders_ok(void)
 {
     return s_hay && s_inicio_ok && s_ok;

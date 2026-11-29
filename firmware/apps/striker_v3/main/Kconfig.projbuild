@@ -80,10 +80,14 @@ menu "Striker v3: robot y motores"
         default 30
         range 10 80
         help
-            Potencia maxima de cada rueda durante la trayectoria de excitacion
-            del autotuning (P5b), en los dos sentidos. Con 30 % las ruedas no
-            llegan a las consignas de la trayectoria completa (17 a 20 rad/s):
-            se sube solo con la guia que lo indique (decision D29).
+            Techo de la potencia de cada rueda durante la trayectoria de
+            excitacion del autotuning (P5b), en los dos sentidos. Cada sesion
+            pide su limite con "autotune ... [escala] [limite]" (30 % si no lo
+            pide), y nunca pasa de este valor. Con 30 % las ruedas no llegan a
+            las consignas de la trayectoria completa (17 a 20 rad/s): se sube
+            solo con la guia que lo indique (decision D29; la guia 10 lo pone
+            en 75 %). Las pruebas de motor y los escalones siguen limitados por
+            STRIKER_MOTOR_MAX_PCT.
 
     config STRIKER_AUTOTUNE_PUERTO
         int "Puerto del servidor de autotuning"

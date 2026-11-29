@@ -24,6 +24,7 @@
 #include "freertos/task.h"
 #include "sdkconfig.h"
 
+#include "almacen.h"
 #include "autotune.h"
 #include "consola.h"
 #include "encoders.h"
@@ -675,12 +676,15 @@ static int cmd_autotune(int argc, char **argv)
         autotune_estado(&e);
         motores_autotune_t m;
         motores_autotune(&m);
-        printf("Autotuning (P5b): trayectoria del banco de %.1f s; potencia de -%d a +%d %%; servidor en el puerto %d.\n",
-               (double)motores_duracion_autotune_ms() / 1000.0, motores_limite_autotune_pct(),
-               motores_limite_autotune_pct(), CONFIG_STRIKER_AUTOTUNE_PUERTO);
+        const int techo = motores_limite_autotune_pct();
+        printf("Autotuning (P5b): trayectoria del banco de %.1f s; potencia de -%d a +%d %% por defecto, hasta %d %% "
+               "(techo de menuconfig); servidor en el puerto %d.\n",
+               (double)motores_duracion_autotune_ms() / 1000.0, techo < 30 ? techo : 30, techo < 30 ? techo : 30,
+               techo, CONFIG_STRIKER_AUTOTUNE_PUERTO);
         if (a.activa) {
-            printf("Sesion %lu: %s, pasada %u, escala %.2f, %s.\n", (unsigned long)a.sesion, texto_fase(a.fase),
-                   (unsigned)a.pasada, (double)a.escala, a.solo_datos ? "solo datos" : "con inferencia");
+            printf("Sesion %lu: %s, pasada %u, escala %.2f, potencia hasta %d %%, %s.\n", (unsigned long)a.sesion,
+                   texto_fase(a.fase), (unsigned)a.pasada, (double)a.escala, a.limite,
+                   a.solo_datos ? "solo datos" : "con inferencia");
         } else {
             printf("Sin sesion en curso (ultima: %lu).\n", (unsigned long)a.sesion);
         }
@@ -696,8 +700,8 @@ static int cmd_autotune(int argc, char **argv)
                    (double)a.kp[0], (double)a.kp[1], (double)a.kp[2], (double)a.ki[0], (double)a.ki[1],
                    (double)a.ki[2], (double)a.kd[0], (double)a.kd[1], (double)a.kd[2]);
         }
-        printf("Uso: autotune <IP de la PC> [escala] | autotune datos <IP de la PC> [escala] (escala de 0.1 a 1; "
-               "por defecto 1). 'parar' la corta.\n");
+        printf("Uso: autotune [datos] <IP de la PC> [escala] [limite]   (escala de 0.1 a 1, por defecto 1; limite en %%, "
+               "de 10 a %d, por defecto 30). 'parar' la corta.\n", techo);
         return 0;
     }
     int k = 1;
@@ -708,9 +712,12 @@ static int cmd_autotune(int argc, char **argv)
     }
     uint32_t ip = 0;
     float escala = 1.0f;
-    if (argc < k + 1 || argc > k + 2 || !leer_ip(argv[k], &ip) || (argc == k + 2 && !leer_real(argv[k + 1], &escala))) {
-        printf("Uso: autotune | autotune <IP de la PC> [escala] | autotune datos <IP de la PC> [escala]   (escala "
-               "de 0.1 a 1; por defecto 1)\n");
+    int limite = 0; /* 0 = el de siempre (30 %) */
+    if (argc < k + 1 || argc > k + 3 || !leer_ip(argv[k], &ip) || (argc >= k + 2 && !leer_real(argv[k + 1], &escala)) ||
+        (argc == k + 3 && (!leer_entero(argv[k + 2], &limite) || limite < 10 ||
+                           limite > motores_limite_autotune_pct()))) {
+        printf("Uso: autotune | autotune [datos] <IP de la PC> [escala] [limite]   (escala de 0.1 a 1, por defecto 1; "
+               "limite en %%, entero de 10 a %d (menuconfig), por defecto 30)\n", motores_limite_autotune_pct());
         return 1;
     }
     comando_t c = {
@@ -721,6 +728,7 @@ static int cmd_autotune(int argc, char **argv)
         .ip_servidor = ip,
     };
     c.f[0] = escala;
+    c.f[1] = (float)limite;
     if (!supervisor_enviar(&c)) {
         printf("La cola de T_supervisor esta llena; intente de nuevo.\n");
         return 1;
@@ -765,6 +773,20 @@ static int cmd_params(int argc, char **argv)
     for (int i = 0; i < 3; i++) {
         printf("    rueda %d, %-15s Kp %.4f  Ki %.5f  Kd %.5f\n", i + 1, motores_nombre(i), (double)p.kp[i],
                (double)p.ki[i], (double)p.kd[i]);
+    }
+    almacen_estado_t a;
+    almacen_estado(&a);
+    if (!a.lista) {
+        printf("  NVS (nvs_striker): no disponible (%s); las ganancias no se guardan\n", a.ultimo_error);
+    } else if (a.version_guardada == p.version_ganancias) {
+        printf("  NVS (nvs_striker): estas ganancias ya estan guardadas; %lu escrituras desde el arranque%s\n",
+               (unsigned long)a.escrituras, a.fallas ? " (hubo fallas)" : "");
+    } else {
+        printf("  NVS (nvs_striker): se guardan 2 s despues del ultimo cambio, en idle con los motores desarmados\n");
+    }
+    if (a.escrituras > 0) {
+        printf("  ultima escritura: hace %.1f s, en %.1f ms\n",
+               (double)(esp_timer_get_time() - a.ultima_us) / 1e6, (double)a.ultima_duracion_us / 1000.0);
     }
     return 0;
 }
@@ -1051,15 +1073,16 @@ static int cmd_volcar(int argc, char **argv)
            "%lu muestras; %s\n",
            r.rueda + 1, motores_nombre(r.rueda), (double)r.consigna_rad_s, (double)r.kp, (double)r.ki, (double)r.kd,
            (double)r.limite_pct, (unsigned long)r.n, motores_texto_fin(r.motivo));
-    printf("t_ms,consigna_rad_s,medida_rad_s,salida_pct\n");
+    printf("t_ms,consigna_rad_s,medida_rad_s,salida_pct,giro_rad\n");
     uint32_t filas = 0;
     for (uint32_t i = 0; i < r.n; i += (uint32_t)paso) {
-        float y = 0.0f, u = 0.0f;
-        if (!motores_muestra(r.version, i, &y, &u)) {
+        float y = 0.0f, u = 0.0f, g = 0.0f;
+        if (!motores_muestra(r.version, i, &y, &u, &g)) {
             printf("# el registro cambio durante el volcado (otro escalon): repetir\n");
             return 1;
         }
-        printf("%lu,%.2f,%.2f,%.2f\n", (unsigned long)i, (double)r.consigna_rad_s, (double)y, (double)u);
+        printf("%lu,%.2f,%.2f,%.2f,%.2f\n", (unsigned long)i, (double)r.consigna_rad_s, (double)y, (double)u,
+               (double)g);
         filas++;
     }
     printf("# fin del volcado: %lu filas\n", (unsigned long)filas);
