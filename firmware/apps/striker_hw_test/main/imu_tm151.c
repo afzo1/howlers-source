@@ -138,7 +138,7 @@ int tm151_raw_test(int tx_gpio, int rx_gpio, int secs, bool listen_only, bool (*
         printf("Pidiendo los datos crudos a la TM151 10 veces por segundo durante %d s.\n", secs);
     }
     printf("Deja el robot quieto 3 s, gira el soporte 90 grados despacio y dejalo quieto. Enter para terminar.\n");
-    printf("gz: giro que mide el giroscopio (grados/s). acum: su integral, sin el sesgo de los primeros 2 s.\n");
+    printf("gz: giro que mide el giroscopio (grados/s). acum: su integral, sin el sesgo medido con el robot quieto.\n");
     printf("mag: campo magnetico (1 = campo de la Tierra) y su angulo en el plano x-y.\n");
 
     conteo_t c = {0};
@@ -146,14 +146,17 @@ int tm151_raw_test(int tx_gpio, int rx_gpio, int secs, bool listen_only, bool (*
     int pedidos = 0;
     unsigned malas = 0; // tramas completas de un tipo conocido con un largo que no corresponde
 
-    /* Giroscopio z: integral (trapecios) con el reloj de la IMU; el sesgo se
-       estima con los primeros 2 s, con el robot quieto, y se descuenta al final. */
+    /* Giroscopio z: integral (trapecios) con el reloj de la IMU. El sesgo se
+       estima con las muestras de robot quieto (|gz| < 1 grado/s) y se descuenta.
+       Una respuesta a un pedido puede repetir la ultima muestra que la TM151
+       envio sola (misma marca de tiempo): esa no se integra otra vez. */
     bool hay_cruda = false;
     float gz_ant = 0.0f;
     uint32_t t_ant = 0;
     int64_t host_ant = 0;
     double acum_bruto = 0.0, tiempo_integ = 0.0, suma_sesgo = 0.0;
     int n_sesgo = 0;
+    unsigned repetidas = 0;
     float gz = 0.0f, gz_max = 0.0f;
 
     /* Magnetometro: vector medio del primer segundo y media movil al final. */
@@ -208,9 +211,13 @@ int tm151_raw_test(int tx_gpio, int rx_gpio, int secs, bool listen_only, bool (*
             } else if (h.cmd == EP_CMD_Raw_GYRO_ACC_MAG_) {
                 gz = ep_Raw_GyroAccMag.gyro[2] * RAD_A_GRADOS;
                 const uint32_t t = ep_Raw_GyroAccMag.timeStamp;
+                if (hay_cruda && t == t_ant) {
+                    repetidas++; // la misma muestra otra vez
+                    continue;
+                }
                 if (hay_cruda) {
                     double dt = (double)(uint32_t)(t - t_ant) * 1e-6; // reloj de la IMU
-                    if (dt <= 0.0 || dt > 0.5) {
+                    if (dt > 0.5) {
                         dt = (double)(ahora - host_ant) * 1e-6; // si su reloj no sirve, el del ESP32
                     }
                     if (dt > 0.0 && dt <= 0.5) {
@@ -222,7 +229,7 @@ int tm151_raw_test(int tx_gpio, int rx_gpio, int secs, bool listen_only, bool (*
                 gz_ant = gz;
                 t_ant = t;
                 host_ant = ahora;
-                if (ahora - t0 < 2000000) {
+                if (fabsf(gz) < 1.0f) {
                     suma_sesgo += gz;
                     n_sesgo++;
                 }
@@ -303,8 +310,9 @@ int tm151_raw_test(int tx_gpio, int rx_gpio, int secs, bool listen_only, bool (*
     while (cambio_mag < -180.0) {
         cambio_mag += 360.0;
     }
-    printf("Giroscopio z: sesgo %+.2f gr/s (primeros 2 s, %d muestras); maximo %.1f gr/s; GIRO ACUMULADO %+.1f gr.\n",
-           sesgo, n_sesgo, (double)gz_max, acum_bruto - sesgo * tiempo_integ);
+    printf("Giroscopio z: sesgo %+.2f gr/s (%d muestras con el robot quieto); maximo %.1f gr/s; "
+           "GIRO ACUMULADO %+.1f gr; muestras repetidas %u.\n",
+           sesgo, n_sesgo, (double)gz_max, acum_bruto - sesgo * tiempo_integ, repetidas);
     printf("Magnetometro: angulo al empezar %+.1f y al terminar %+.1f (cambio %+.1f gr); modulo de %.2f a %.2f.\n",
            ang0, angf, cambio_mag, (double)mod_min, (double)mod_max);
     printf("Acelerometro: modulo %.2f g (quieto debe dar cerca de 1).\n", (double)acc_mod);
