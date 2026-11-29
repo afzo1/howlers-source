@@ -144,6 +144,12 @@ extern "C" void IRAM_ATTR motores_parar(void)
     publicar();
 }
 
+extern "C" std::uint32_t IRAM_ATTR motores_orden_ctrl(std::uint32_t* restante_ms)
+{
+    *restante_ms = s_prueba.restante_ms;
+    return s_prueba.seq_activa;
+}
+
 extern "C" int motores_limite_pct(void)
 {
     return CONFIG_STRIKER_MOTOR_MAX_PCT;

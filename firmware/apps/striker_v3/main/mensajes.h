@@ -29,9 +29,12 @@ typedef enum {
     CMD_REINICIAR_ENLACE, /* solo consola: borra las medidas del enlace */
     CMD_MOTOR,          /* solo consola (P4a): prueba de un motor en Calibracion;
                            arg = motor (1..3), valor = % con signo, duracion_ms */
+    CMD_PRUEBA_VIGILANCIA, /* solo consola (P4b): T_ctrl deja de latir y el aviso
+                              del ULP no se confirma: el ULP reinicia el chip */
 } tipo_cmd_t;
 
-/* Simulaciones de P3b (no hay sensores todavia). Se quitan en P4b/P4c. */
+/* Simulaciones de P3b. Desde P4b los encoders son reales: "sensores" simula
+ * solo la IMU (se quita en P4c). "estimador" se quita en P6b. */
 typedef enum {
     SIM_SENSORES_OFF = 0,
     SIM_SENSORES_ON,
@@ -63,7 +66,7 @@ typedef enum {
     FALLA_ARRANQUE, /* InitFailed: hay que reiniciar la placa */
     FALLA_SENSORES, /* SensorFault */
     FALLA_DESBORDE, /* ControlOverrun: T_ctrl perdio 3 activaciones seguidas */
-    FALLA_ULP,      /* UlpLost (llega con P4b) */
+    FALLA_ULP,      /* UlpLost: el ULP dejo de publicar rondas o fallo su programa (P4b) */
     FALLA_BATERIA,  /* BatteryCritical (no aplica en la E2, D18) */
 } falla_t;
 

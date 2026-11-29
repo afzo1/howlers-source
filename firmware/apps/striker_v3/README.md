@@ -1,8 +1,8 @@
-# striker_v3: firmware unificado (esqueleto con modos, enlace WiFi, medición de tiempos y ESC)
+# striker_v3: firmware unificado (esqueleto con modos, enlace WiFi, medición de tiempos, ESC y encoders en el ULP)
 
-Estado actual (P3a, P3b y P4a): todas las tareas de la Entrega 1 creadas de forma estática y fijadas a su núcleo ([`03_freertos_tiempo_real.md`](../../../docs/striker_v3/03_freertos_tiempo_real.md)), el lazo de 1 kHz despertado por el `gptimer`, un módulo que mide los tiempos con el propio ESP32-S3, las primitivas de FreeRTOS de la tabla 3.4, la máquina de modos de [`modes.hpp`](../../components/striker_core/include/striker/modes.hpp) en `T_supervisor`, el enlace WiFi con la PC (latido cada 100 ms y paso a Idle si falta durante 300 ms) y el driver de los ESC ([`bldc_pwm`](../../components/actuators/bldc_pwm/README.md) sobre el canal MCPWM de `striker_hal`). Encoders, PID, IMU y estimador todavía no existen: esas tareas solo se miden.
+Estado actual (P3a, P3b, P4a y P4b): todas las tareas de la Entrega 1 creadas de forma estática y fijadas a su núcleo ([`03_freertos_tiempo_real.md`](../../../docs/striker_v3/03_freertos_tiempo_real.md)), el lazo de 1 kHz despertado por el `gptimer`, un módulo que mide los tiempos con el propio ESP32-S3, las primitivas de FreeRTOS de la tabla 3.4, la máquina de modos de [`modes.hpp`](../../components/striker_core/include/striker/modes.hpp) en `T_supervisor`, el enlace WiFi con la PC (latido cada 100 ms y paso a Idle si falta durante 300 ms) el driver de los ESC ([`bldc_pwm`](../../components/actuators/bldc_pwm/README.md) sobre el canal MCPWM de `striker_hal`) y los encoders leídos por el ULP-RISC-V, que además vigila el lazo (P4b). PID, IMU y estimador todavía no existen: esas tareas solo se miden.
 
-**Seguridad.** Por defecto (robot «ninguno» en `menuconfig`) no se configura ningún pin de motor. Con Striker 1 elegido, los ESC arrancan con pulsos de parada y un motor solo se mueve con el comando `motor`, en modo Calibración (que pide el latido de la PC), hasta 30 % y 5 s; vuelve solo a parada al cumplirse el tiempo, con `parar`, al salir del modo o si se corta el latido (detalle en «Robot y motores»). Teleop, Ruta y Autotune todavía no mueven nada. El pin de medida solo se mueve si se activa con `pin_medida`, que acepta únicamente GPIO 9 a 14 (libres en Striker 1). Los comandos `simular` y `prueba_perdidas` sirven solo para probar la lógica en la segunda placa y se quitan cuando lleguen los sensores reales.
+**Seguridad.** Por defecto (robot «ninguno» en `menuconfig`) no se configura ningún pin de motor. Con Striker 1 elegido, los ESC arrancan con pulsos de parada y un motor solo se mueve con el comando `motor`, en modo Calibración (que pide el latido de la PC), hasta 30 % y 5 s; vuelve solo a parada al cumplirse el tiempo, con `parar`, al salir del modo o si se corta el latido (detalle en «Robot y motores»). Teleop, Ruta y Autotune todavía no mueven nada. El pin de medida solo se mueve si se activa con `pin_medida`, que acepta únicamente GPIO 9 a 14 (libres en Striker 1). Los comandos `simular` y `prueba_perdidas` sirven solo para probar la lógica y se quitan cuando lleguen los sensores reales. `prueba_vigilancia` (solo en Calibración) reinicia el chip a propósito para probar el vigilante del ULP.
 
 ## Cómo correrlo
 
@@ -61,6 +61,18 @@ Cómo se mueve un motor:
 
 Formas de detenerlo antes: `parar` (o `modo idle`), `motor 2 0`, cortar el latido (Idle a los 300 ms) o una falla. Al salir de Calibración, `T_supervisor` escribe la parada en el acto desde el Core 0 y `T_ctrl` también, en su siguiente activación; una orden terminada nunca se retoma ([`prueba_motor.c`](main/prueba_motor.c)). Si `T_ctrl` pierde 3 activaciones seguidas con los motores armados, o el `gptimer` deja de avisar, pone la parada antes de avisar a `T_supervisor` (Falla). Y si `T_ctrl` no termina una orden a los 50 ms de su plazo, `T_supervisor` la detiene y pasa a Falla (respaldo).
 
+### Encoders y vigilante del ULP (P4b)
+
+Con Striker 1 elegido, `app_main` arranca el ULP-RISC-V (el coprocesador de bajo consumo del ESP32-S3, que corre su propio programa) antes de crear las tareas: [`ulp_encoders.c`](../../components/striker_hal/src/ulp_encoders.c) en `striker_hal` y su programa, [`ulp/ulp_main.c`](../../components/striker_hal/ulp/ulp_main.c). Sin robot no se tocan ni el ULP ni el ADC. Diseño: sección 4.8 de [`04_memoria_ulp.md`](../../../docs/striker_v3/04_memoria_ulp.md).
+
+- **Rondas.** Cada 250 µs el ULP lee los 3 AS5600 (ADC1, canales 4, 5 y 6, atenuación de 12 dB) y publica las lecturas, su contador de ciclos y el número de ronda en la memoria RTC con un *seqlock*: escribe un contador impar, los datos y el contador par, y quien lee repite si lo vio cambiar. El ULP nunca espera a la CPU. Su reloj (un RC de ~17,5 MHz) se calibra contra el de la CPU al arrancar y cada 10 s; si las 3 conversiones ocupan más del 80 % de la ronda, la ronda pasa a 500 µs.
+- **En `T_ctrl`** (cada 1 ms, todo en IRAM): toma la última ronda sin bloquearse, pasa cada lectura a mV con una tabla que arma al arrancar con la calibración de fábrica del ADC y le da las tensiones a [`EncoderVelocity`](../../components/striker_domain/include/striker_domain/encoder_velocity.hpp) (`striker_domain`): ángulo, vueltas (desenrolladas: no saltan de 360° a 0°) y velocidad filtrada como en el banco, `v = 0,9·v + 0,1·Δángulo/Δt`. Descarta un salto de más de 0,5 rad entre dos rondas (después de 5 seguidos, toma la lectura nueva). Publica la velocidad en `mb_wheel_state` cada 10 ms. Si el ULP no publica una ronda nueva en 2 ms, pone los ESC en parada y `T_supervisor` pasa a Falla (`ulp`).
+- **Rango de cada encoder** (modo 10–90 %): el mínimo y el máximo medidos en el robot con `striker_hw_test`, E1 y E2 de 320 a 2995 mV y E3 de 310 a 3000 mV (`RobotConfig::encoder_range` en [`robot.cpp`](main/robot.cpp)). Las rpm y los rad/s son del eje del encoder (`gear_ratio` = 1 hasta medir M2), como en `striker_hw_test`.
+- **Vigilante.** Con los motores armados, `T_ctrl` sube un contador (el latido) en cada activación y el ULP lo vigila. Si no cambia en 240 rondas (60 ms), el ULP interrumpe a la CPU: `T_supervisor` pone los ESC en parada, pasa a Falla (`desborde_ctrl`) y confirma el aviso. Si nadie confirma ni desarma en 400 rondas más (100 ms), el ULP anota las rondas en la memoria RTC y reinicia el chip; en el arranque siguiente, `T_supervisor` lo informa. Es el único vigilante que sigue andando si los dos núcleos se bloquean.
+- **Órdenes de motor.** Al terminar cada `motor`, `T_supervisor` escribe la velocidad media del eje de cada encoder sin el primer cuarto de la orden (el arranque), las vueltas y la tensión mínima y máxima, como `striker_hw_test`.
+
+Programa del ULP: 640 B de código y 24 B de valores iniciales (`ulp_main.bin`, 664 B) más 80 B de variables, de los 4096 B reservados (`CONFIG_ULP_COPROC_RESERVE_MEM`); el resto es su pila.
+
 ## Comandos
 
 | Comando | Qué hace |
@@ -75,7 +87,7 @@ Formas de detenerlo antes: `parar` (o `modo idle`), `motor 2 0`, cortar el latid
 | `perdidas` | Cuándo se perdió cada activación, mezclado con los últimos comandos escritos |
 | `modo [nombre]` | Sin nombre, muestra el modo. Con `idle`, `teleop`, `ruta`, `autotune` o `calibracion`, se lo pide a `T_supervisor` |
 | `rearmar` | Sale de Falla, si la causa ya no está |
-| `simular sensores <on\|off\|falla>` y `simular estimador <on\|off>` | Solo P3b: simula sensores y estimador para probar las guardas; `falla` provoca una falla de sensores |
+| `simular sensores <on\|off\|falla>` y `simular estimador <on\|off>` | Simula sensores y estimador para probar las guardas; `falla` provoca una falla de sensores. Con robot, `sensores` simula solo la IMU (hasta P4c): la guarda pide además los encoders al día |
 | `red [reset]` | WiFi, datagramas, latidos (intervalo y huecos), pérdidas del enlace y telemetría |
 | `params` | Plazos, red (sin mostrar el nombre ni la clave) y simulaciones, leídos con el mutex de ParamStore |
 | `colas` | Las primitivas de FreeRTOS entre tareas, quién las usa y cuánto tienen |
@@ -84,6 +96,9 @@ Formas de detenerlo antes: `parar` (o `modo idle`), `motor 2 0`, cortar el latid
 | `motor <1\|2\|3> <porcentaje> [ms] [rev]` | Prueba de un motor (solo en Calibración): potencia de 0 al límite, duración por defecto 1500 ms, `rev` hacia atrás. `motor 2 0` lo para sin salir del modo |
 | `parar` | De cualquier modo armado a Idle: motores desarmados y en parada |
 | `medir_pulso <9..14> [ms]` | Captura MCPWM en un pin que solo es entrada, para medir una señal traída con un cable puente (por ejemplo, desde GPIO 47): ancho y periodo con resolución de 12,5 ns. Ese pin queda vedado para `pin_medida` hasta reiniciar |
+| `encoders [s]` | Durante s segundos (10 por defecto), 5 veces por segundo: mV, ángulo y velocidad (rad/s y rpm) de cada encoder. Al final, tensión mínima y máxima y velocidad RMS y pico. Enter termina antes |
+| `ulp [s]` | Cuenta las rondas del ULP durante s segundos (1 por defecto) frente a `esp_timer`; reloj del ULP, tiempo de las 3 conversiones, rondas largas, lecturas del seqlock, vigilante y canales |
+| `prueba_vigilancia` | Solo en Calibración: `T_ctrl` deja de latir y el aviso no se confirma. Parada a los ~60 ms y reinicio del chip unos 100 ms después; al arrancar de nuevo, la placa escribe las rondas |
 
 Medidas de `stats` (en µs):
 
@@ -101,7 +116,7 @@ La carga de cada núcleo es 100 % menos lo que usó su tarea `IDLE0` o `IDLE1` d
 
 - De Idle a Teleop o Autotune: latido de la PC vigente y sensores listos. Ruta pide además el estimador. Calibración no pide sensores. La batería se toma como buena: en la Entrega 2 no hay medición (D18).
 - Desde cualquier modo armado: `parar`, `modo idle` o 300 ms sin latido → Idle. Al entrar en un modo armado se arman los motores y al salir se desarman, con parada inmediata.
-- `T_ctrl` pierde 3 activaciones seguidas con un modo armado → Falla (`desborde_ctrl`). `simular sensores falla` → Falla (`sensores`). De Falla solo se sale con `rearmar`, cuando la causa ya no está.
+- `T_ctrl` pierde 3 activaciones seguidas con un modo armado, o el vigilante del ULP no ve su latido en 60 ms → Falla (`desborde_ctrl`). El ULP deja de publicar rondas 2 ms o su programa falla → Falla (`ulp`). `simular sensores falla` → Falla (`sensores`). De Falla solo se sale con `rearmar`, cuando la causa ya no está.
 
 Cada transición se publica en el grupo de eventos `eg_mode` (un bit por modo y el bit `ARMADO`, que se apaga antes de salir de un modo armado) y en el buzón `mb_ctrl_cmd`, y la consola escribe una línea con la hora y el motivo:
 
@@ -136,6 +151,8 @@ python herramientas/latido_pc.py --ip 192.168.43.17 --prueba-corte 10  # 10 cort
 ## Pruebas en la PC
 
 [`test/probar_en_pc.sh`](test/probar_en_pc.sh) compila con `gcc` y `g++` (con AddressSanitizer) y corre cuatro pruebas sin placa: el lector del protocolo, con casos fijos y 300 000 datagramas al azar; el puente C de la máquina de modos, comparado con `striker::next()` en los 7 modos × 17 eventos × 32 combinaciones de guardas; el modelo de pulsos de los ESC, comparado con `striker_hw_test` y con el driver viejo de 0 a 100 %; y las órdenes de prueba de motor (duración exacta, desarmado, reemplazo, corte y vuelta del reloj).
+
+Desde P4b hay dos más, cada una con su `probar_en_pc.sh`: [`striker_domain/test`](../../components/striker_domain/test/prueba_encoder_velocity.cpp), el estimador de las ruedas (ángulo, desenrollado, saltos descartados y ruido), y [`striker_hal/test`](../../components/striker_hal/test/prueba_ulp.c), el programa del ULP tal cual con un reloj simulado: periodo exacto de la ronda aunque el contador dé la vuelta, seqlock y ocho casos del vigilante (aviso a las 240 rondas, reinicio a las 640 si nadie atiende, sin reinicio si la CPU confirma o desarma, y rearme).
 
 ## Qué se espera (placa sola)
 
@@ -175,5 +192,20 @@ Nada conectado a los pines de motor. Multímetro en voltaje DC entre el pin y GN
 | Paradas | Durante una orden: `parar`; cortar el latido (`c` en el script); `prueba_perdidas 3` | Con `parar` y con el latido cortado (a los 300 ms), `detenido al salir de calibracion` e Idle; con las pérdidas, `detenido por T_ctrl (activaciones perdidas)` y Falla |
 | Límites | `motor 2 50 9000` | `Potencia limitada a 30 %` y `Duracion limitada a 5000 ms` |
 | Duración de `T_ctrl` | Con Striker 1 y en Calibración, `stats reset`, 60 s, `stats` | `duracion` de unos pocos µs (el lazo escribe los 6 comparadores en cada activación); jitter igual que en P3b |
+
+### P4b en el robot (en el soporte)
+
+Con Striker 1 en menuconfig. Las ruedas no giran a mano: todo movimiento, con `motor`.
+
+| Prueba | Cómo | Esperado |
+|---|---|---|
+| Arranque | `flash monitor` | `encoders: ULP en marcha (ADC1, canales 4, 5 y 6); reloj ~17,5 MHz; ronda de 250 us; 3 conversiones en ... us; programa de 664 B` |
+| Rondas | `ulp 10` | 40 000 en 10 s (±1 %); 0 rondas largas; 0 lecturas sin copia coherente |
+| Tensión | Ruedas quietas: `encoders 10` y multímetro en GPIO 5, 6 y 7 | Diferencia menor a ~30 mV |
+| Ruido en reposo | `encoders 10` con las ruedas quietas | El plan pide < 0,4 rad/s. Con ±6 mV de ruido, el filtro del banco deja ~0,9 rad/s RMS en la prueba en la PC: si no cumple, se anota y el filtro se ajusta en P5a |
+| Vueltas | `motor N 10 3000` | Las mismas vueltas que `striker_hw_test` con la misma orden (±2 %) |
+| Velocidad | `motor N 10 3000` y `motor N 20 3000` | Las rpm de la Fase 1 (40,3 / 38,7 / 30,1 al 10 % y 83,7 / 80,5 / 61,5 al 20 %): ±10 % para P4a y, al 20 %, ±5 % para P4b |
+| Vigilante | `motor 1 10 5000` y, durante la orden, `prueba_vigilancia` | Aviso a las ~240 rondas (60 ms) con el motor en parada; reinicio a las ~640 rondas (~160 ms); al arrancar, `el arranque anterior lo termino el vigilante del ULP` |
+| Duración de `T_ctrl` | En Calibración, `stats reset`, 60 s, `stats` | `duracion` mayor que en P4a (lee el ULP y calcula las 3 velocidades), muy por debajo de los 60 µs supuestos en la Entrega 1 |
 
 Resultados medidos en la placa: [`2026-11-28_p2_p3a.md`](../../../docs/striker_v3/pruebas/2026-11-28_p2_p3a.md) (P2 y P3a) y [`2026-11-28_p3b.md`](../../../docs/striker_v3/pruebas/2026-11-28_p3b.md) (P3b).

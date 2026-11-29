@@ -16,13 +16,20 @@
 #include "mensajes.h"
 #include "modos.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define PERIODO_SUP_MS     20     /* ciclo de T_supervisor (Entrega 1) */
 #define LATIDO_ESPERADO_MS 100    /* la PC envia un latido cada 100 ms */
 #define PLAZO_ENLACE_US    300000 /* sin latido durante 300 ms -> LinkTimeout */
 
 /* Bits de las notificaciones que recibe T_supervisor. */
-#define AVISO_COMANDO  (1u << 0) /* hay algo nuevo en q_cmd */
-#define AVISO_DESBORDE (1u << 1) /* T_ctrl perdio 3 activaciones seguidas con motores armados */
+#define AVISO_COMANDO   (1u << 0) /* hay algo nuevo en q_cmd */
+#define AVISO_DESBORDE  (1u << 1) /* T_ctrl perdio 3 activaciones seguidas con motores armados */
+#define AVISO_VIGILANTE (1u << 2) /* el ULP no vio el latido de T_ctrl en 60 ms (motores armados) */
+#define AVISO_ULP       (1u << 3) /* el ULP dejo de publicar rondas 2 ms (lo ve T_ctrl) */
+#define AVISO_ULP_TRAP  (1u << 4) /* el programa del ULP fallo (interrupcion de trap) */
 
 /* Copia del estado para la consola. */
 typedef struct {
@@ -41,7 +48,7 @@ typedef struct {
 
 /* ParamStore en RAM (P3b): lo protege el mutex mx_params. Sin NVS todavia. */
 typedef struct {
-    bool sim_sensores;  /* solo P3b: sensores simulados (se quita en P4b/P4c) */
+    bool sim_sensores;  /* sensores simulados; con robot, solo la IMU (se quita en P4c) */
     bool sim_estimador; /* solo P3b: estimador simulado (se quita en P6b) */
     uint16_t latido_ms;
     uint16_t plazo_enlace_ms;
@@ -58,8 +65,12 @@ void supervisor_usar_tarea(TaskHandle_t tarea);
  * cola esta llena. */
 bool supervisor_enviar(const comando_t *c);
 
-/* Aviso de T_ctrl (en IRAM, no bloquea). */
+/* Avisos de T_ctrl (en IRAM, no bloquean). */
 void supervisor_avisar_desborde(void);
+void supervisor_avisar_ulp(void);
+/* Avisos desde la interrupcion del ULP (Core 0, en IRAM). */
+void supervisor_avisar_vigilante_isr(void);
+void supervisor_avisar_ulp_isr(void);
 
 /* Copias para la consola. */
 void supervisor_estado(sup_estado_t *e);
@@ -67,3 +78,7 @@ bool supervisor_params(parametros_t *p);
 
 /* Nombre corto de una falla: "", arranque, sensores, desborde_ctrl, ulp, bateria. */
 const char *supervisor_nombre_falla(falla_t f);
+
+#ifdef __cplusplus
+}
+#endif

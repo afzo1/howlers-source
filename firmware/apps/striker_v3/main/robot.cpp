@@ -40,6 +40,11 @@ extern const RobotConfig kRobotElegido = {
                   .step_us = 20},
     // control_main.h: AS5600_OUT_GPIO_RIGHT/LEFT/BACK = GPIO 5, 6 y 7 (ADC1, canales 4, 5 y 6).
     .encoder_adc1_channel = {{4, 5, 6}},
+    // Modo 10–90 %: mínimo y máximo de cada encoder con su motor girando,
+    // medidos con striker_hw_test el 2026-11-28 (docs/striker_v3/pruebas/).
+    .encoder_range = {{{.mv_min = 320, .mv_max = 2995},
+                       {.mv_min = 320, .mv_max = 2995},
+                       {.mv_min = 310, .mv_max = 3000}}},
     // control_main.h: TM151 por UART, TX 17 y RX 18.
     .imu = ImuType::Tm151Uart,
     .imu_uart = {.tx = 17, .rx = 18},

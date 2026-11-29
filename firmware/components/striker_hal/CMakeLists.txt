@@ -1,10 +1,21 @@
 # striker_hal: capa de acceso al hardware de Striker v3 (I2C, UART, MCPWM, GPIO,
 # ADC/ULP y NVS). Es duena de cada bus y de su mutex.
-# Ver docs/striker_v3/02_arquitectura_capas.md. Por ahora trae el canal MCPWM
-# de los ESC (P4a); los demas perifericos llegan con sus paquetes.
+# Ver docs/striker_v3/02_arquitectura_capas.md. Trae el canal MCPWM de los ESC
+# (P4a) y los encoders leidos por el ULP-RISC-V con su vigilante (P4b); los
+# demas perifericos llegan con sus paquetes.
 idf_component_register(
-    SRCS "src/esc_pwm.cpp"
+    SRCS "src/esc_pwm.cpp" "src/ulp_encoders.c"
     INCLUDE_DIRS "include"
-    REQUIRES striker_core esp_driver_mcpwm
-    PRIV_REQUIRES esp_driver_gpio
+    # ulp, soc y esp_adc van en REQUIRES (no en PRIV_REQUIRES): ESP-IDF compila
+    # el programa del ULP solo con las rutas publicas de este componente.
+    REQUIRES striker_core esp_driver_mcpwm ulp soc esp_adc
+    PRIV_REQUIRES esp_driver_gpio esp_timer esp_hw_support
 )
+
+# Programa del ULP-RISC-V (ulp/ulp_main.c). ESP-IDF lo compila aparte, lo
+# incrusta en el binario y genera ulp_main.h con sus variables (prefijo ulp_),
+# que solo usa src/ulp_encoders.c. Binario: build/esp-idf/striker_hal/ulp_main/ulp_main.bin
+set(ulp_app_name ulp_main)
+set(ulp_riscv_sources "ulp/ulp_main.c")
+set(ulp_exp_dep_srcs "src/ulp_encoders.c")
+ulp_embed_binary(${ulp_app_name} "${ulp_riscv_sources}" "${ulp_exp_dep_srcs}")

@@ -4,14 +4,17 @@
  * Medicion (P3a): estado, stats, stats reset, hist, pin_medida, carga_ctrl,
  * conteo, perdidas. Modos y red (P3b): modo, rearmar, simular, red, params,
  * colas, prueba_perdidas. Motores (P4a): esc, motor, parar, medir_pulso.
+ * Encoders y ULP (P4b): encoders, ulp, prueba_vigilancia.
  * Solo "motor" mueve un motor, y solo en modo calibracion, con el robot
  * elegido en menuconfig y con limite de potencia y de tiempo (lo revisa
  * T_supervisor). La consola corre en el Core 0.
  */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "driver/uart.h"
 #include "esp_console.h"
 #include "esp_heap_caps.h"
 #include "esp_rom_sys.h"
@@ -21,6 +24,7 @@
 #include "sdkconfig.h"
 
 #include "consola.h"
+#include "encoders.h"
 #include "medicion.h"
 #include "mensajes.h"
 #include "modos.h"
@@ -78,6 +82,14 @@ static void anotar_comando(int argc, char **argv)
     r->ms = tareas_ms_ctrl();
     snprintf(r->texto, sizeof(r->texto), "%s%s%s", argv[0], argc > 1 ? " " : "", argc > 1 ? argv[1] : "");
     s_comandos_n++;
+}
+
+/* Una tecla en la consola (para terminar antes un comando que dura varios
+ * segundos). Igual que striker_hw_test: la UART ya tiene su driver. */
+static bool consola_tecla_pulsada(void)
+{
+    uint8_t c;
+    return uart_read_bytes(CONFIG_ESP_CONSOLE_UART_NUM, &c, 1, 0) > 0;
 }
 
 static const char *si_no(bool v)
@@ -255,15 +267,24 @@ static int cmd_estado(int argc, char **argv)
     sup_estado_t e;
     supervisor_estado(&e);
     int pin = med_pin_actual();
-    printf("Striker v3 (P4a: ESC)\n");
+    printf("Striker v3 (P4b: encoders y ULP)\n");
     imprimir_robot_corto();
+    if (!encoders_hay()) {
+        printf("  encoders: sin robot (el ULP no arranca)\n");
+    } else if (!encoders_inicio_ok()) {
+        printf("  encoders: el ULP NO arranco (%s)\n", encoders_error());
+    } else {
+        printf("  encoders: %s; vigilante del ULP %s\n", encoders_ok() ? "al dia" : "SIN RONDAS NUEVAS",
+               motores_armados() ? "activo (motores armados)" : "en espera (motores desarmados)");
+    }
     if (e.falla != FALLA_NINGUNA) {
         printf("  modo: %s (causa: %s)\n", modos_nombre(e.modo), supervisor_nombre_falla(e.falla));
     } else {
         printf("  modo: %s\n", modos_nombre(e.modo));
     }
-    printf("  guardas: latido %s | sensores %s (simulado) | estimador %s (simulado) | bateria si (sin medicion)\n",
-           si_no(e.guardas.enlace_ok), si_no(e.guardas.sensores_ok), si_no(e.guardas.estimador_listo));
+    printf("  guardas: latido %s | sensores %s (%s) | estimador %s (simulado) | bateria si (sin medicion)\n",
+           si_no(e.guardas.enlace_ok), si_no(e.guardas.sensores_ok),
+           encoders_hay() ? "encoders reales, IMU simulada" : "simulados", si_no(e.guardas.estimador_listo));
     imprimir_wifi_corto();
     printf("  encendido hace: %.1f s\n", (double)esp_timer_get_time() / 1e6);
     printf("  activaciones de T_ctrl: %lu (perdidas: %lu; detalle con 'perdidas')\n", (unsigned long)g_activaciones,
@@ -499,7 +520,7 @@ static int cmd_simular(int argc, char **argv)
     }
     if (sim < 0) {
         printf("Uso: simular sensores <on|off|falla> | simular estimador <on|off>\n");
-        printf("Solo para probar la maquina de modos en P3b (no hay sensores ni motores). Se quita en P4b/P4c.\n");
+        printf("Con robot, 'sensores' simula solo la IMU (los encoders son reales desde P4b); se quita en P4c.\n");
         return 1;
     }
     return enviar_al_supervisor(CMD_SIMULAR, (uint8_t)sim) ? 0 : 1;
@@ -823,6 +844,168 @@ static int cmd_medir_pulso(int argc, char **argv)
     return 0;
 }
 
+/* ---------------------------------------------------------------------- */
+/* Encoders y ULP (P4b)                                                    */
+/* ---------------------------------------------------------------------- */
+
+static bool encoders_disponibles(void)
+{
+    if (!encoders_hay()) {
+        printf("Sin robot: el ULP no arranca. Elija Striker 1 en idf.py menuconfig -> 'Striker v3: robot y motores'.\n");
+        return false;
+    }
+    if (!encoders_inicio_ok()) {
+        printf("El ULP no arranco: %s. Ver los mensajes del arranque.\n", encoders_error());
+        return false;
+    }
+    return true;
+}
+
+static int cmd_encoders(int argc, char **argv)
+{
+    anotar_comando(argc, argv);
+    int s = 10;
+    if (argc >= 2 && (!leer_entero(argv[1], &s) || s < 1 || s > 120)) {
+        printf("Uso: encoders [segundos 1..120]   (por defecto 10)\n");
+        return 1;
+    }
+    if (!encoders_disponibles()) {
+        return 1;
+    }
+    const double rpm = 60.0 / 6.283185307;
+    printf("Encoders leidos por el ULP, 5 veces por segundo durante %d s. Enter para terminar antes.\n", s);
+    uart_flush_input(CONFIG_ESP_CONSOLE_UART_NUM);
+    printf("Cada uno: mV, angulo y velocidad filtrada del eje del encoder (rad/s y rpm).\n");
+    uint16_t mn[ENC_N] = {0xFFFF, 0xFFFF, 0xFFFF}, mx[ENC_N] = {0, 0, 0};
+    float vmin[ENC_N] = {1e9f, 1e9f, 1e9f}, vmax[ENC_N] = {-1e9f, -1e9f, -1e9f};
+    double suma2[ENC_N] = {0.0, 0.0, 0.0};
+    int n = 0;
+    enc_estado_t e;
+    for (int k = 0; k < s * 5; k++) {
+        encoders_estado(&e);
+        for (int i = 0; i < ENC_N; i++) {
+            printf("E%d %4u mV %5.1f gr %+6.2f rad/s %+6.1f rpm   ", i + 1, (unsigned)e.mv[i],
+                   (double)e.angulo_gr[i], (double)e.rad_s[i], (double)e.rad_s[i] * rpm);
+            if (e.mv[i] < mn[i]) {
+                mn[i] = e.mv[i];
+            }
+            if (e.mv[i] > mx[i]) {
+                mx[i] = e.mv[i];
+            }
+            if (e.rad_s[i] < vmin[i]) {
+                vmin[i] = e.rad_s[i];
+            }
+            if (e.rad_s[i] > vmax[i]) {
+                vmax[i] = e.rad_s[i];
+            }
+            suma2[i] += (double)e.rad_s[i] * (double)e.rad_s[i];
+        }
+        n++;
+        printf("%s\n", e.ok ? "" : "  (SIN RONDAS NUEVAS)");
+        if (consola_tecla_pulsada()) {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+    printf("Resumen de %d lecturas:\n", n);
+    for (int i = 0; i < ENC_N; i++) {
+        double rms = sqrt(suma2[i] / (double)(n > 0 ? n : 1));
+        double pico = fmax(fabs((double)vmin[i]), fabs((double)vmax[i]));
+        printf("  E%d: %4u..%4u mV (variacion %u mV); velocidad %+.2f..%+.2f rad/s, RMS %.2f, pico %.2f; "
+               "rechazadas %lu\n",
+               i + 1, (unsigned)mn[i], (unsigned)mx[i], (unsigned)(mx[i] - mn[i]), (double)vmin[i], (double)vmax[i],
+               rms, pico, (unsigned long)e.rechazadas[i]);
+    }
+    printf("Con las ruedas quietas, el plan pide velocidad < 0,4 rad/s (2 %% de la maxima).\n");
+    return 0;
+}
+
+static const char *nombre_vig(uint32_t estado)
+{
+    switch (estado) {
+    case 0:
+        return "normal";
+    case 1:
+        return "AVISO sin confirmar";
+    case 2:
+        return "aviso confirmado";
+    case 3:
+        return "REINICIANDO";
+    default:
+        return "?";
+    }
+}
+
+static int cmd_ulp(int argc, char **argv)
+{
+    anotar_comando(argc, argv);
+    int s = 1;
+    if (argc >= 2 && (!leer_entero(argv[1], &s) || s < 1 || s > 60)) {
+        printf("Uso: ulp [segundos 1..60]   (por defecto 1; el plan cuenta 10)\n");
+        return 1;
+    }
+    if (!encoders_disponibles()) {
+        return 1;
+    }
+    if (s > 1) {
+        printf("Contando las rondas del ULP durante %d s...\n", s);
+    }
+    ulp_enc_diag_t d0, d;
+    ulp_enc_diag(&d0);
+    int64_t t0 = esp_timer_get_time();
+    vTaskDelay(pdMS_TO_TICKS(1000 * s));
+    ulp_enc_diag(&d);
+    int64_t t1 = esp_timer_get_time();
+    uint32_t rondas = (uint32_t)(d.ronda - d0.ronda);
+    double seg = (double)(t1 - t0) / 1e6;
+    double esperado = seg * 1e6 / (double)d.ronda_us;
+    double mhz = (double)d.mhz;
+    printf("ULP-RISC-V: programa de %lu B (reservados 4096). Reloj %.3f MHz %s.\n",
+           (unsigned long)encoders_tam_programa(), mhz, d.calibrado ? "(calibrado con el de la CPU)" : "(nominal)");
+    printf("Rondas en %.3f s (esp_timer): %lu; esperado %.0f; diferencia %+.2f %%. Ronda de %lu us = %lu ciclos.\n",
+           seg, (unsigned long)rondas, esperado, ((double)rondas - esperado) * 100.0 / esperado,
+           (unsigned long)d.ronda_us, (unsigned long)d.ciclos_ronda);
+    printf("3 conversiones del ADC: ultima %.1f us, maxima %.1f us. Ronda sin la espera: maxima %.1f us.\n",
+           (double)d.conv_ultimo / mhz, (double)d.conv_max / mhz, (double)d.trabajo_max / mhz);
+    printf("Rondas que no cupieron en su periodo: %lu.\n", (unsigned long)d.rondas_largas);
+    printf("Lecturas de T_ctrl (seqlock): repetidas %lu, sin copia coherente %lu.\n", (unsigned long)d.reintentos,
+           (unsigned long)d.fallidas);
+    enc_estado_t e;
+    encoders_estado(&e);
+    printf("Activaciones de T_ctrl sin ronda nueva: %lu; perdidas del ULP (2 ms sin rondas): %lu.\n",
+           (unsigned long)e.sin_ronda, (unsigned long)e.perdidas_ulp);
+    printf("Vigilante: %s; estado %s; sin latido ahora %lu rondas; avisos %lu, confirmados %lu.\n",
+           d.armado ? "activo (motores armados)" : "en espera", nombre_vig(d.vig_estado),
+           (unsigned long)d.vig_sin_latido, (unsigned long)d.alarmas, (unsigned long)d.confirmacion);
+    printf("Limites: aviso a las %lu rondas (%.0f ms); reinicio %lu rondas despues (%.0f ms).\n",
+           (unsigned long)d.limite_aviso, (double)d.limite_aviso * d.ronda_us / 1000.0,
+           (unsigned long)d.limite_reinicio, (double)d.limite_reinicio * d.ronda_us / 1000.0);
+    const ulp_enc_previo_t *pv = encoders_previo();
+    if (pv->reinicio_por_vigilante) {
+        printf("Arranque anterior: lo termino el vigilante (aviso a las %lu rondas, %.1f ms; reinicio a las %lu, %.1f ms).\n",
+               (unsigned long)pv->rondas_aviso, (double)pv->rondas_aviso * pv->ronda_us / 1000.0,
+               (unsigned long)pv->rondas_reinicio, (double)pv->rondas_reinicio * pv->ronda_us / 1000.0);
+    }
+    for (int i = 0; i < ENC_N; i++) {
+        uint16_t a = 0, b = 0;
+        encoders_rango(i, &a, &b);
+        printf("E%d: ADC1 canal %d; 0 grados = %u mV, 360 grados = %u mV.\n", i + 1, encoders_canal(i), (unsigned)a,
+               (unsigned)b);
+    }
+    return 0;
+}
+
+static int cmd_prueba_vigilancia(int argc, char **argv)
+{
+    anotar_comando(argc, argv);
+    if (!encoders_disponibles()) {
+        return 1;
+    }
+    printf("T_ctrl dejara de latir. El ULP debe avisar a los ~60 ms (ESC en parada y falla) y reiniciar el chip\n");
+    printf("~100 ms despues. Al arrancar de nuevo, la placa escribe cuantas rondas pasaron.\n");
+    return enviar_al_supervisor(CMD_PRUEBA_VIGILANCIA, 0) ? 0 : 1;
+}
+
 void consola_iniciar(void)
 {
     esp_console_repl_t *repl = NULL;
@@ -853,6 +1036,9 @@ void consola_iniciar(void)
         {.command = "motor", .help = "Prueba de un motor, solo en calibracion: motor <1|2|3> <porcentaje> [ms] [rev]", .func = cmd_motor},
         {.command = "parar", .help = "De cualquier modo armado a idle: motores desarmados y en parada", .func = cmd_parar},
         {.command = "medir_pulso", .help = "Captura en un pin de entrada traido con un puente: medir_pulso <9..14> [ms]", .func = cmd_medir_pulso},
+        {.command = "encoders", .help = "Encoders leidos por el ULP: mV, angulo y velocidad: encoders [segundos]", .func = cmd_encoders},
+        {.command = "ulp", .help = "ULP: rondas contadas, tiempo de las conversiones, seqlock y vigilante: ulp [segundos]", .func = cmd_ulp},
+        {.command = "prueba_vigilancia", .help = "Solo en calibracion: T_ctrl deja de latir y el ULP reinicia el chip", .func = cmd_prueba_vigilancia},
     };
     for (size_t i = 0; i < sizeof(comandos) / sizeof(comandos[0]); i++) {
         ESP_ERROR_CHECK(esp_console_cmd_register(&comandos[i]));

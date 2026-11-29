@@ -43,6 +43,9 @@ bool motores_armados(void);
 void motores_ciclo(uint32_t ahora_ms);
 /* T_ctrl (IRAM): parada y fin de la orden activa (activaciones perdidas). */
 void motores_parar(void);
+/* T_ctrl (IRAM): orden de prueba activa (0 = ninguna) y cuanto le falta,
+ * segun el ultimo motores_ciclo(). La usan los encoders para medirla (P4b). */
+uint32_t motores_orden_ctrl(uint32_t *restante_ms);
 
 /* Limites de las ordenes de prueba (menuconfig). */
 int motores_limite_pct(void);

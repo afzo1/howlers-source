@@ -11,6 +11,11 @@
  * (comando "motor"), con limite de potencia y de duracion; T_ctrl las aplica
  * y T_supervisor vigila que terminen a tiempo. Teleop, Ruta y Autotune
  * todavia no mueven nada.
+ *
+ * Desde P4b: los encoders son reales (el ULP los lee) y cuentan en la guarda
+ * de sensores; con los motores armados, el ULP vigila el latido de T_ctrl y
+ * T_supervisor atiende su aviso (parada y Falla). Cada 10 s calibra el reloj
+ * del ULP. Tras cada orden de prueba escribe la velocidad media medida.
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -20,10 +25,12 @@
 #include "esp_attr.h"
 #include "esp_cpu.h"
 #include "esp_psram.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "encoders.h"
 #include "medicion.h"
 #include "motores.h"
 #include "primitivas.h"
@@ -35,6 +42,13 @@
 /* Si T_ctrl no termina una orden de prueba a los 50 ms de su plazo, la
  * detiene T_supervisor y pasa a Falla (respaldo: no deberia pasar nunca). */
 #define MARGEN_PRUEBA_US 50000
+#define CALIBRAR_ULP_US  10000000 /* reloj del ULP: cada 10 s (seccion 4.8.3) */
+/* prueba_vigilancia: si el ULP no avisa en este tiempo, la prueba falla y
+ * T_ctrl vuelve a latir (no deberia pasar nunca: el aviso llega a los 60 ms). */
+#define PLAZO_VIGILANCIA_US 500000
+/* Medida de una orden de prueba: T_ctrl la cierra 1 ms despues de terminarla;
+ * si no esta en este plazo, no se escribe. */
+#define PLAZO_MEDIDA_US 200000
 
 static TaskHandle_t s_tarea;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED; /* protege s_publico */
@@ -62,6 +76,13 @@ static uint32_t s_prueba_seq;
 static int s_prueba_motor;          /* 1..3 */
 static int64_t s_prueba_fin_us;     /* plazo segun T_supervisor */
 static uint32_t s_fin_visto;        /* ultimo motores_fin() revisado */
+static uint32_t s_medida_seq;       /* orden cuya medida falta escribir (0 = ninguna) */
+static int64_t s_medida_hasta_us;
+
+/* Vigilante del ULP (P4b). */
+static bool s_vig_prueba;           /* prueba_vigilancia en curso: no se confirma el aviso */
+static int64_t s_vig_prueba_t0_us;
+static int64_t s_proxima_cal_us;    /* proxima calibracion del reloj del ULP */
 
 static sup_estado_t s_publico; /* copia para la consola (s_mux) */
 static parametros_t s_params;  /* ParamStore en RAM (mx_params) */
@@ -97,6 +118,28 @@ const char *supervisor_nombre_falla(falla_t f)
     return "?";
 }
 
+static const char *nombre_reinicio(esp_reset_reason_t r)
+{
+    switch (r) {
+    case ESP_RST_POWERON:
+        return "encendido";
+    case ESP_RST_SW:
+        return "por software (como el del vigilante)";
+    case ESP_RST_PANIC:
+        return "por una falla del programa";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:
+        return "por un perro guardian";
+    case ESP_RST_BROWNOUT:
+        return "caida de tension";
+    case ESP_RST_EXT:
+        return "boton RST";
+    default:
+        return "otro";
+    }
+}
+
 static bool latido_vigente(int64_t ahora)
 {
     return s_hay_latido && (ahora - s_t_latido_us) < PLAZO_ENLACE_US;
@@ -110,6 +153,8 @@ static bool falla_resuelta(void)
         return s_sim_sensores;
     case FALLA_DESBORDE:
         return true; /* pasajera: basta con que el operador rearme */
+    case FALLA_ULP:
+        return encoders_ok(); /* el ULP volvio a publicar rondas */
     case FALLA_ARRANQUE:
         return false; /* hay que reiniciar la placa */
     default:
@@ -121,7 +166,9 @@ static guardas_t guardas(int64_t ahora)
 {
     guardas_t g = {
         .bateria_ok = true,              /* E2: no hay medicion de bateria (D18) */
-        .sensores_ok = s_sim_sensores,   /* P3b: no hay sensores; se simulan */
+        /* Con robot, los encoders son reales; la IMU se simula hasta P4c.
+         * Sin robot (segunda placa) todo se simula, como en P3b. */
+        .sensores_ok = encoders_hay() ? (encoders_ok() && s_sim_sensores) : s_sim_sensores,
         .enlace_ok = latido_vigente(ahora),
         .estimador_listo = s_sim_estimador,
         .falla_resuelta = falla_resuelta(),
@@ -183,6 +230,10 @@ static void cerrar_prueba(int64_t ahora, const char *texto)
 {
     uint32_t fin = motores_fin();
     s_prueba_activa = false;
+    if (encoders_hay() && encoders_inicio_ok()) {
+        s_medida_seq = s_prueba_seq; /* T_ctrl la mide; se escribe al estar lista */
+        s_medida_hasta_us = ahora + PLAZO_MEDIDA_US;
+    }
     if ((fin >> 8) == (s_prueba_seq & 0xFFFFFFu)) {
         s_fin_visto = fin;
         uint8_t motivo = (uint8_t)(fin & 0xFFu);
@@ -204,6 +255,12 @@ static void cambiar_modo(modo_t nuevo, int64_t ahora)
     if (!modos_armado(nuevo)) {
         xEventGroupClearBits(eg_mode, EG_ARMADO);
         motores_desarmar(); /* parada en el acto, desde este nucleo */
+        /* Desarmar apaga el vigilante del ULP (la CPU esta viva). En
+         * prueba_vigilancia sigue activo: lo que se prueba es que el ULP
+         * reinicie el chip, con los ESC ya en parada. */
+        if (!s_vig_prueba) {
+            encoders_vigilancia(false);
+        }
         if (s_prueba_activa) {
             char texto[48];
             snprintf(texto, sizeof(texto), "detenido al salir de %s", modos_nombre(s_modo));
@@ -216,6 +273,7 @@ static void cambiar_modo(modo_t nuevo, int64_t ahora)
     if (modos_armado(nuevo)) {
         xEventGroupSetBits(eg_mode, EG_ARMADO);
         motores_armar();
+        encoders_vigilancia(true); /* el ULP vigila el latido de T_ctrl */
     }
     if (nuevo != s_modo) {
         s_transiciones++;
@@ -283,7 +341,11 @@ static void simular(const comando_t *c, int64_t ahora)
     switch ((sim_t)c->arg) {
     case SIM_SENSORES_ON:
         s_sim_sensores = true;
-        sup_log(ahora, "simulacion: sensores listos (solo P3b; no hay motores configurados)");
+        if (encoders_hay()) {
+            sup_log(ahora, "simulacion: IMU lista (hasta P4c; los encoders ya son reales)");
+        } else {
+            sup_log(ahora, "simulacion: sensores listos (sin robot, como en P3b)");
+        }
         break;
     case SIM_SENSORES_OFF:
         s_sim_sensores = false;
@@ -355,6 +417,34 @@ static void probar_motor(const comando_t *c, int64_t ahora)
             (unsigned)acelerador, (unsigned)sentido);
 }
 
+/* Velocidad media que midio T_ctrl durante la ultima orden de prueba (P4b),
+ * en cuanto esta lista. */
+static void revisar_medida(int64_t ahora)
+{
+    if (s_medida_seq == 0) {
+        return;
+    }
+    enc_medida_t m;
+    if (!encoders_medida(s_medida_seq, &m)) {
+        if (ahora > s_medida_hasta_us) {
+            s_medida_seq = 0; /* no llego: no se escribe */
+        }
+        return;
+    }
+    s_medida_seq = 0;
+    const double rpm = 60.0 / 6.283185307;
+    if (m.con_cola) {
+        sup_log(ahora, "motor %d: medido sin el arranque (rpm del eje de cada encoder): E1 %+.1f  E2 %+.1f  E3 %+.1f",
+                s_prueba_motor, m.rad_s[0] * rpm, m.rad_s[1] * rpm, m.rad_s[2] * rpm);
+    } else {
+        sup_log(ahora, "motor %d: la orden fue muy corta para medir la velocidad media", s_prueba_motor);
+    }
+    sup_log(ahora, "motor %d: vueltas en la orden: E1 %+.2f  E2 %+.2f  E3 %+.2f; tension (mV): E1 %u..%u  E2 %u..%u  E3 %u..%u",
+            s_prueba_motor, (double)m.vueltas[0], (double)m.vueltas[1], (double)m.vueltas[2], (unsigned)m.mv_min[0],
+            (unsigned)m.mv_max[0], (unsigned)m.mv_min[1], (unsigned)m.mv_max[1], (unsigned)m.mv_min[2],
+            (unsigned)m.mv_max[2]);
+}
+
 /* Fin de las ordenes de prueba: escribe por que termino la ultima (lo dice
  * T_ctrl) y, si T_ctrl no la termina a tiempo con los motores armados, la
  * detiene desde aqui y pasa a Falla. (Al salir del modo armado la cierra
@@ -379,6 +469,77 @@ static void revisar_prueba(int64_t ahora)
                     s_prueba_motor, modos_nombre(antes), modos_nombre(despues));
         }
     }
+}
+
+/* prueba_vigilancia (P4b, solo consola): T_ctrl deja de latir y el aviso
+ * del ULP no se confirma, asi que el ULP detiene los motores por medio de
+ * T_supervisor y luego reinicia el chip. Solo en Calibracion. */
+static void probar_vigilancia(const comando_t *c, int64_t ahora)
+{
+    const char *motivo = NULL;
+    if (c->origen != ORIGEN_CONSOLA) {
+        motivo = "solo desde la consola";
+    } else if (!encoders_hay()) {
+        motivo = "sin robot: el ULP no esta corriendo";
+    } else if (!encoders_inicio_ok()) {
+        motivo = "el ULP no arranco (ver el arranque)";
+    } else if (s_modo != MODO_CALIBRACION) {
+        motivo = "solo en modo calibracion, con los motores armados";
+    } else if (s_vig_prueba) {
+        motivo = "ya hay una prueba en curso";
+    }
+    if (motivo != NULL) {
+        sup_log(ahora, "consola pide prueba_vigilancia: rechazado (%s); sigue en %s", motivo, modos_nombre(s_modo));
+        return;
+    }
+    s_vig_prueba = true;
+    s_vig_prueba_t0_us = ahora;
+    encoders_cortar_latido(true);
+    sup_log(ahora, "prueba_vigilancia: T_ctrl deja de latir. Esperado: aviso del ULP a los ~60 ms (ESC en parada y "
+                   "falla) y reinicio del chip ~100 ms despues");
+}
+
+/* Aviso del vigilante del ULP: T_ctrl no lato en 60 ms con los motores
+ * armados. Parada en el acto (desde este nucleo) y Falla; despues se confirma
+ * el aviso para que el ULP no reinicie el chip, salvo en prueba_vigilancia. */
+static void atender_vigilante(int64_t ahora)
+{
+    ulp_enc_diag_t d;
+    ulp_enc_diag(&d);
+    modo_t antes = s_modo;
+    modo_t despues = aplicar(EV_DESBORDE_CTRL, FALLA_DESBORDE, ahora);
+    if (modos_armado(despues)) {
+        motores_desarmar(); /* respaldo: no deberia quedar armado */
+    }
+    sup_log(ahora, "vigilante del ULP: T_ctrl sin latido %lu rondas (%.1f ms) con los motores armados; ESC en parada: "
+                   "%s -> %s",
+            (unsigned long)d.vig_rondas_aviso, (double)d.vig_rondas_aviso * d.ronda_us / 1000.0, modos_nombre(antes),
+            modos_nombre(despues));
+    if (s_vig_prueba) {
+        sup_log(ahora, "prueba_vigilancia: el aviso no se confirma; el ULP debe reiniciar el chip en ~%lu ms",
+                (unsigned long)(d.limite_reinicio * d.ronda_us / 1000u));
+    } else {
+        encoders_confirmar();
+        sup_log(ahora, "aviso confirmado: el ULP no reinicia el chip");
+    }
+}
+
+/* Si el ULP no aviso (o no reinicio) a tiempo durante prueba_vigilancia,
+ * la prueba falla y T_ctrl vuelve a latir. */
+static void revisar_prueba_vigilancia(int64_t ahora)
+{
+    if (!s_vig_prueba || (ahora - s_vig_prueba_t0_us) < PLAZO_VIGILANCIA_US) {
+        return;
+    }
+    s_vig_prueba = false;
+    encoders_cortar_latido(false);
+    bool hubo_aviso = (s_falla == FALLA_DESBORDE);
+    modo_t antes = s_modo;
+    modo_t despues = aplicar(EV_CMD_PARAR, FALLA_NINGUNA, ahora);
+    encoders_vigilancia(modos_armado(despues)); /* durante la prueba quedo activo */
+    sup_log(ahora, "prueba_vigilancia FALLO: %s en %lu ms; T_ctrl vuelve a latir; %s -> %s",
+            hubo_aviso ? "el ULP aviso pero no reinicio el chip" : "el ULP no aviso",
+            (unsigned long)(PLAZO_VIGILANCIA_US / 1000), modos_nombre(antes), modos_nombre(despues));
 }
 
 static void procesar(const comando_t *c, int64_t ahora)
@@ -423,6 +584,9 @@ static void procesar(const comando_t *c, int64_t ahora)
         break;
     case CMD_MOTOR:
         probar_motor(c, ahora);
+        break;
+    case CMD_PRUEBA_VIGILANCIA:
+        probar_vigilancia(c, ahora);
         break;
     }
 }
@@ -516,6 +680,38 @@ void tarea_supervisor(void *arg)
     } else {
         sup_log(ahora, "robot: %s; ERROR al configurar los ESC: %s", motores_robot_nombre(), motores_error());
     }
+    /* Encoders y vigilante del ULP (P4b). Si el ULP no arranca, el robot
+     * igual pasa a Idle, pero sin sensores (solo calibracion). */
+    const ulp_enc_previo_t *pv = encoders_previo();
+    if (pv->reinicio_por_vigilante) {
+        sup_log(ahora,
+                "el arranque anterior lo termino el vigilante del ULP: aviso a las %lu rondas sin latido (%.1f ms) y "
+                "reinicio a las %lu (%.1f ms); motivo del reinicio: %s",
+                (unsigned long)pv->rondas_aviso, (double)pv->rondas_aviso * pv->ronda_us / 1000.0,
+                (unsigned long)pv->rondas_reinicio, (double)pv->rondas_reinicio * pv->ronda_us / 1000.0,
+                nombre_reinicio(esp_reset_reason()));
+    }
+    if (!encoders_hay()) {
+        sup_log(ahora, "encoders: sin robot, el ULP no arranca y no se toca el ADC");
+    } else if (!encoders_inicio_ok()) {
+        sup_log(ahora, "encoders: ERROR al arrancar el ULP: %s (sin sensores: solo modo calibracion)",
+                encoders_error());
+    } else {
+        /* Reloj del ULP contra el de la CPU: dos marcas a 200 ms. */
+        encoders_calibrar();
+        vTaskDelay(pdMS_TO_TICKS(200));
+        bool cal = encoders_calibrar();
+        ulp_enc_diag_t d;
+        ulp_enc_diag(&d);
+        ahora = esp_timer_get_time();
+        sup_log(ahora,
+                "encoders: ULP en marcha (ADC1, canales %d, %d y %d); reloj %.2f MHz%s; ronda de %lu us; "
+                "3 conversiones en %.1f us; programa de %lu B",
+                encoders_canal(0), encoders_canal(1), encoders_canal(2), (double)d.mhz, cal ? "" : " (sin calibrar)",
+                (unsigned long)d.ronda_us, (double)d.conv_max / (double)d.mhz,
+                (unsigned long)encoders_tam_programa());
+    }
+    s_proxima_cal_us = esp_timer_get_time() + CALIBRAR_ULP_US;
     bool init_ok = primitivas_listas() && esp_psram_is_initialized() && motores_ok;
     modo_t m = aplicar(init_ok ? EV_INIT_OK : EV_INIT_FALLO, FALLA_ARRANQUE, ahora);
     sup_log(ahora, "arranque %s: boot -> %s", init_ok ? "correcto" : "con errores", modos_nombre(m));
@@ -539,8 +735,24 @@ void tarea_supervisor(void *arg)
             sup_log(ahora, "T_ctrl perdio 3 o mas activaciones seguidas con los motores armados: %s -> %s",
                     modos_nombre(antes), modos_nombre(despues));
         }
+        if (avisos & AVISO_VIGILANTE) {
+            atender_vigilante(ahora);
+        }
+        if (avisos & (AVISO_ULP | AVISO_ULP_TRAP)) {
+            modo_t antes = s_modo;
+            modo_t despues = aplicar(EV_ULP_PERDIDO, FALLA_ULP, ahora);
+            sup_log(ahora, "ULP: %s; sin encoders: %s -> %s",
+                    (avisos & AVISO_ULP_TRAP) ? "su programa fallo (trap)" : "dejo de publicar rondas 2 ms",
+                    modos_nombre(antes), modos_nombre(despues));
+        }
         revisar_enlace(esp_timer_get_time());
         revisar_prueba(esp_timer_get_time());
+        revisar_medida(esp_timer_get_time());
+        revisar_prueba_vigilancia(esp_timer_get_time());
+        if (encoders_hay() && esp_timer_get_time() >= s_proxima_cal_us) {
+            encoders_calibrar(); /* reloj del ULP, cada 10 s */
+            s_proxima_cal_us += CALIBRAR_ULP_US;
+        }
 
         if ((int32_t)(xTaskGetTickCount() - proximo) >= 0) {
             trabajo_periodico();
@@ -578,6 +790,35 @@ void IRAM_ATTR supervisor_avisar_desborde(void)
 {
     if (s_tarea != NULL) {
         xTaskNotify(s_tarea, AVISO_DESBORDE, eSetBits);
+    }
+}
+
+void IRAM_ATTR supervisor_avisar_ulp(void)
+{
+    if (s_tarea != NULL) {
+        xTaskNotify(s_tarea, AVISO_ULP, eSetBits);
+    }
+}
+
+void IRAM_ATTR supervisor_avisar_vigilante_isr(void)
+{
+    if (s_tarea != NULL) {
+        BaseType_t despertar = pdFALSE;
+        xTaskNotifyFromISR(s_tarea, AVISO_VIGILANTE, eSetBits, &despertar);
+        if (despertar == pdTRUE) {
+            portYIELD_FROM_ISR();
+        }
+    }
+}
+
+void IRAM_ATTR supervisor_avisar_ulp_isr(void)
+{
+    if (s_tarea != NULL) {
+        BaseType_t despertar = pdFALSE;
+        xTaskNotifyFromISR(s_tarea, AVISO_ULP_TRAP, eSetBits, &despertar);
+        if (despertar == pdTRUE) {
+            portYIELD_FROM_ISR();
+        }
     }
 }
 

@@ -59,6 +59,14 @@ struct WheelGeometry {
     PerWheel<std::int8_t> encoder_sign{{1, 1, 1}};
 };
 
+/// Salida analógica de un AS5600 (E2): tensión, en mV del ADC calibrado, que
+/// corresponde a 0 grados y a una vuelta completa. En el modo 10–90 % con
+/// 3,3 V son ~330 y ~2970 mV; los de cada robot se miden con striker_hw_test.
+struct EncoderRange {
+    std::uint16_t mv_min{330};
+    std::uint16_t mv_max{2970};
+};
+
 struct MotionLimits {
     float max_wheel_rad_s{};
     float max_body_m_s{};
@@ -72,6 +80,7 @@ struct RobotConfig {
     PerWheel<EscPins> esc{};
     EscPulseModel esc_pulse{};
     PerWheel<std::uint8_t> encoder_adc1_channel{};  ///< Canal de ADC1, lo lee el ULP.
+    PerWheel<EncoderRange> encoder_range{};         ///< Tensión de 0 y 360 grados (E2).
     ImuType imu{ImuType::Bno055I2c};
     UartPins imu_uart{};
     I2cPins imu_i2c{};

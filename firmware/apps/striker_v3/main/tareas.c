@@ -9,7 +9,8 @@
  *           (eventos), T_storage 3 (eventos).
  * T_supervisor, T_net y T_telemetry ya hacen su trabajo (supervisor.c y
  * red.c); T_nav arma las tramas de telemetria; T_ctrl configura los ESC del
- * robot elegido en menuconfig y en cada activacion les escribe la orden de
+ * robot elegido en menuconfig, y en cada activacion late para el vigilante
+ * del ULP, lee los encoders (encoders.h, P4b) y escribe a los ESC la orden de
  * prueba vigente o la parada (motores.h, P4a). Las demas solo se miden.
  */
 #include <stdio.h>
@@ -25,6 +26,7 @@
 #include "soc/gpio_reg.h"
 #include "soc/soc.h"
 
+#include "encoders.h"
 #include "mensajes.h"
 #include "motores.h"
 #include "primitivas.h"
@@ -162,16 +164,26 @@ static void IRAM_ATTR __attribute__((noinline)) lazo_ctrl(void)
             REG_WRITE(GPIO_OUT_W1TS_REG, mascara);
         }
 
-        /* Trabajo del lazo. P4a: la orden de prueba de motores o la parada.
-         * Encoders y PID llegan con P4b y P5a. Antes, la carga sintetica
-         * opcional del comando carga_ctrl. */
+        /* Trabajo del lazo. P4b: latido para el vigilante del ULP y la ultima
+         * ronda de los encoders (angulos y velocidades). P4a: la orden de
+         * prueba de motores o la parada. El PID llega con P5a. Antes, la
+         * carga sintetica opcional del comando carga_ctrl. */
         uint32_t carga = g_carga_ciclos;
         if (carga) {
             while ((esp_cpu_get_cycle_count() - c0) < carga) {
             }
         }
         /* Reloj de T_ctrl en ms, con las activaciones que se acaban de perder. */
-        motores_ciclo(g_activaciones + g_perdidas + (avisos - 1));
+        uint32_t ahora_ms = g_activaciones + g_perdidas + (avisos - 1);
+        encoders_latido();
+        uint32_t restante_ms = 0;
+        uint32_t seq_orden = motores_orden_ctrl(&restante_ms);
+        if (encoders_ciclo(ahora_ms, seq_orden, restante_ms)) {
+            /* El ULP dejo de publicar rondas 2 ms: ruedas en parada y UlpLost. */
+            motores_parar();
+            supervisor_avisar_ulp();
+        }
+        motores_ciclo(ahora_ms);
 
         if (mascara) {
             REG_WRITE(GPIO_OUT_W1TC_REG, mascara);
