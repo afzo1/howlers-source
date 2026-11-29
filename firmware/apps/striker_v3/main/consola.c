@@ -303,7 +303,7 @@ static int cmd_estado(int argc, char **argv)
     sup_estado_t e;
     supervisor_estado(&e);
     int pin = med_pin_actual();
-    printf("Striker v3 (P5a: PID de rueda)\n");
+    printf("Striker v3 (P5b: autotuning)\n");
     imprimir_robot_corto();
     if (!encoders_hay()) {
         printf("  encoders: sin robot (el ULP no arranca)\n");

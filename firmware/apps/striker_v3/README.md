@@ -285,14 +285,14 @@ Con Striker 1 en menuconfig, la batería conectada, las tres ruedas en el aire y
 
 ### P5b en el robot (en el soporte, límite de 30 %)
 
-Pasos 1 a 4 de la lista del banco (sección 11 de su README), con la escala 0,4 para que las ruedas sigan la consigna con 30 %.
+Pasos 1 a 4 de la lista del banco (sección 11 de su README), con la escala 0,35 (consignas de hasta 6,9 rad/s) para que las tres ruedas sigan la consigna con 30 %.
 
 | Prueba | Cómo | Esperado |
 |---|---|---|
 | Servidor solo | En la PC: `python_server.py` con `MODE = 0` y [`fake_robot.py 5`](../../../software/ground_station/autotuning_servers/fake_robot.py) | Dos respuestas: `converged: 0` y después `converged: 1` |
-| Telemetría | En la PC: `data_logger_server.py`; en la consola: `autotune datos <IP de la PC> 0.4` | Una pasada de 15,7 s con 15 713 muestras y 0 perdidas, en 158 lotes; vuelve a Idle. En la PC, [`check_csv.py`](../../../software/ground_station/autotuning_servers/check_csv.py) da un dt mediano de 1,0 ms y el historial de errores bien |
+| Telemetría | En la PC: `data_logger_server.py`; en la consola: `autotune datos <IP de la PC> 0.35` | Una pasada de 15,7 s con 15 713 muestras y 0 perdidas, en 158 lotes; vuelve a Idle. En la PC, [`check_csv.py`](../../../software/ground_station/autotuning_servers/check_csv.py) da un dt mediano de 1,0 ms y el historial de errores bien |
 | Unidades y orden | `analyze_telemetry.py <csv>` | `state` sigue a `setpoint` en R, L y B, con la misma escala y signo |
-| Modo clásico | `python_server.py` con `MODE = 1`; `autotune <IP de la PC> 0.4` | Dos pasadas; las dos respuestas traen Kp 8,38/6,53/3,57, Ki 0,05/0,08/0,09 y Kd 0,008/0,013/0,016 (orden R, L, B) y se rechazan (Ki fuera del rango seguro); las ganancias siguen igual y vuelve a Idle |
+| Modo clásico | `python_server.py` con `MODE = 1`; `autotune <IP de la PC> 0.35` | Dos pasadas; las dos respuestas traen Kp 8,38/6,53/3,57, Ki 0,05/0,08/0,09 y Kd 0,008/0,013/0,016 (orden R, L, B) y se rechazan (Ki fuera del rango seguro); las ganancias siguen igual y vuelve a Idle |
 | Duración de `T_ctrl` | `stats reset`, una sesión, `stats` | `duracion` máxima muy por debajo de 60 µs y 0 activaciones perdidas |
 
 Resultados medidos en la placa: [`2026-11-28_p2_p3a.md`](../../../docs/striker_v3/pruebas/2026-11-28_p2_p3a.md) (P2 y P3a) y [`2026-11-28_p3b.md`](../../../docs/striker_v3/pruebas/2026-11-28_p3b.md) (P3b). En el robot: [`2026-11-28_p4b.md`](../../../docs/striker_v3/pruebas/2026-11-28_p4b.md) (P4a y P4b: rondas del ULP a −0,02 %, vigilante a los 60 y 160 ms, `duracion` de 15,75 µs en promedio y ninguna activación perdida; no cumplen el motor 2 al 20 %, que tenía la rueda frenada, ni el ruido en reposo de E2 y E3) y [`2026-11-28_p4c.md`](../../../docs/striker_v3/pruebas/2026-11-28_p4c.md) (P4c: deriva de 0,00° en 10 s, giro de 90° medido en +88,3°, `T_imu` de 227 µs como máximo y jitter de 8,7 µs; la TM151 se reinicia a veces con el motor 3) y [`2026-11-29_p5a.md`](../../../docs/striker_v3/pruebas/2026-11-29_p5a.md) (P5a: ruido en reposo de 0,06 a 0,08 rad/s; con las ganancias del banco cumple la rueda R, pero L se pasa 47 a 55 % a 5 rad/s y B oscila y no llega a 10 rad/s con 30 %; `duracion` de 16,53 µs en promedio y ninguna activación perdida) y [`2026-11-29_p5a_ajuste.md`](../../../docs/striker_v3/pruebas/2026-11-29_p5a_ajuste.md) (ajuste a mano: con Kp 1,7 y la mitad de la acción integral, L cumple a 5 y 10 rad/s; R cumple hacia adelante y en reversa baja de 57 a 39 %; B se queda en 21 % por el rizado de su encoder).

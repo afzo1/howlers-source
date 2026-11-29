@@ -43,7 +43,7 @@ static void iniciar_nvs(void)
 
 void app_main(void)
 {
-    printf("\nStriker v3 (P5a: PID de rueda). Robot de menuconfig: %s.\n", motores_robot_nombre());
+    printf("\nStriker v3 (P5b: autotuning). Robot de menuconfig: %s.\n", motores_robot_nombre());
     iniciar_nvs();
     /* Pila de red y bucle de eventos: antes de las tareas que abren sockets. */
     ESP_ERROR_CHECK(esp_netif_init());
