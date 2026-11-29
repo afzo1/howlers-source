@@ -64,14 +64,14 @@ typedef struct {
     bool hay_muestra;       /* llego al menos una muestra cruda */
     uint32_t primera_ms;    /* ms del arranque a la primera muestra */
     uint32_t edad_ms;       /* de la ultima muestra */
-    float rumbo_gr;         /* integrado con el giroscopio, [-180, 180), sentido del eje z de la TM151 */
+    float rumbo_gr;         /* integrado con el giroscopio, [-180, 180); crece en sentido antihorario visto desde arriba */
     float giro_gr_s;        /* giroscopio z sin el sesgo */
     float sesgo_gr_s;       /* sesgo del giroscopio z, medido con el robot quieto */
     bool sesgo_ok;          /* ya se midio el sesgo */
     bool quieto;            /* el robot esta quieto (giro bajo 1 grado/s por 0,5 s) */
     float alabeo_gr;        /* del acelerometro */
     float cabeceo_gr;
-    float acel_g[3];        /* acelerometro, ultima muestra */
+    float acel_g[3];        /* acelerometro, ultima muestra, como fuerza especifica (+1 g en z, quieto) */
     float mag_modulo;       /* modulo del campo magnetico (1 = el de la Tierra) */
     uint32_t marca_us;      /* reloj de la IMU en la ultima muestra */
     uint16_t de_id;         /* identificador de la IMU */

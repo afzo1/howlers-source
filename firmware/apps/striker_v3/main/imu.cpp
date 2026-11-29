@@ -162,7 +162,7 @@ extern "C" void imu_ciclo(std::int64_t liberacion_us)
         s_t.alabeo_gr = s_imu.rollDeg();
         s_t.cabeceo_gr = s_imu.pitchDeg();
         for (int i = 0; i < 3; i++) {
-            s_t.acel_g[i] = cr.acel_g[i];
+            s_t.acel_g[i] = striker::Tm151Imu::kAccelSign * cr.acel_g[i];  // +1 g en z, quieta
         }
         s_t.mag_modulo = std::sqrt(cr.mag[0] * cr.mag[0] + cr.mag[1] * cr.mag[1] + cr.mag[2] * cr.mag[2]);
         s_t.marca_us = cr.marca_us;

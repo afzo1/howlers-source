@@ -8,7 +8,11 @@
 //    sale del filtro de la TM151, porque en el robot su magnetómetro mide el
 //    campo de los imanes de los motores y ese rumbo queda fijo (D34);
 //  - filtra el acelerómetro: alabeo y cabeceo, y las aceleraciones en x e y
-//    (con el robot horizontal, la gravedad queda en z).
+//    (con el robot horizontal, la gravedad queda en z). La TM151 da la
+//    aceleración con el signo de la gravedad: quieta, marca −1 g en z aunque
+//    su eje z apunte hacia arriba (en el robot, el rumbo crece en sentido
+//    antihorario visto desde arriba y su propio alabeo da 0). Se invierte
+//    (kAccelSign) para tener la fuerza específica: +1 g en z.
 // Si no llegan muestras crudas en request_after_us, pide una por llamada: así
 // también sirve una TM151 que solo responde a pedidos.
 //
@@ -72,6 +76,9 @@ struct Tm151Read {
 
 class Tm151Imu final : public ISensorIMU {
 public:
+    /// Signo para pasar la aceleración de la TM151 a fuerza específica.
+    static constexpr float kAccelSign = -1.0f;
+
     explicit Tm151Imu(const Tm151Config& cfg) noexcept : cfg_(cfg) {}
 
     /// Abre la UART. InvalidArgument si el puerto o los pines no sirven.

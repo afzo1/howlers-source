@@ -79,7 +79,8 @@ void Tm151Imu::handleRaw(const tm151_crudo_t& c, TimeUs now, Tm151Read& r) noexc
     }
     if (acel_ok) {
         for (int i = 0; i < 3; i++) {
-            acc_f_[i] = have_raw_ ? acc_f_[i] + kFiltroAcel * (c.acel_g[i] - acc_f_[i]) : c.acel_g[i];
+            const float a = kAccelSign * c.acel_g[i];  // fuerza específica: +1 g en z, quieta
+            acc_f_[i] = have_raw_ ? acc_f_[i] + kFiltroAcel * (a - acc_f_[i]) : a;
         }
         roll_deg_ = std::atan2(acc_f_[1], acc_f_[2]) * kGradosPorRad;
         pitch_deg_ = std::atan2(-acc_f_[0], std::sqrt(acc_f_[1] * acc_f_[1] + acc_f_[2] * acc_f_[2])) * kGradosPorRad;
