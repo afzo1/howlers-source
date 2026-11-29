@@ -75,4 +75,27 @@ menu "Striker v3: robot y motores"
             Cada orden del comando "motor" termina sola a lo sumo en este
             tiempo y los ESC vuelven a parada.
 
+    choice STRIKER_IMU_PERIODO
+        prompt "Periodo de T_imu (IMU TM151)"
+        default STRIKER_IMU_PERIODO_10
+        help
+            Cada cuanto T_imu pide los angulos a la TM151. La Entrega 1 usa
+            10 ms con plazo de 5 ms. Si la respuesta de la IMU tarda mas de
+            unos 4,5 ms (se mide con 'stats': imu_resp), el plan pide pasar a
+            20 ms (plazo de 10 ms); el estimador sigue a 10 ms con el ultimo
+            rumbo.
+
+        config STRIKER_IMU_PERIODO_10
+            bool "10 ms (plazo de 5 ms)"
+
+        config STRIKER_IMU_PERIODO_20
+            bool "20 ms (plazo de 10 ms)"
+
+    endchoice
+
+    config STRIKER_IMU_PERIODO_MS
+        int
+        default 20 if STRIKER_IMU_PERIODO_20
+        default 10
+
 endmenu

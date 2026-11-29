@@ -1,12 +1,13 @@
 /*
  * Striker v3 - firmware unificado para Striker 1 y Striker 2 (ESP32-S3).
  *
- * Estado actual (P4b): todas las tareas de la Entrega 1, el lazo de 1 kHz
+ * Estado actual (P4c): todas las tareas de la Entrega 1, el lazo de 1 kHz
  * despertado por el gptimer, la medicion de tiempos, las primitivas entre
  * tareas, la maquina de modos, el enlace WiFi con latido, el driver de los
- * ESC y los encoders leidos por el ULP-RISC-V, que ademas vigila el lazo. Los
- * pines de motor y el ADC solo se configuran si se elige un robot en
- * menuconfig (por defecto, ninguno); los ESC arrancan con pulsos de parada.
+ * ESC, los encoders leidos por el ULP-RISC-V, que ademas vigila el lazo, y la
+ * IMU TM151 por UART. Los pines de motor, el ADC y la UART de la IMU solo se
+ * configuran si se elige un robot en menuconfig (por defecto, ninguno); los
+ * ESC arrancan con pulsos de parada.
  * Un motor solo se mueve con el comando "motor", en modo calibracion, con
  * limite de potencia y de tiempo. Teleop, Ruta y Autotune no mueven nada.
  */
@@ -18,6 +19,7 @@
 
 #include "consola.h"
 #include "encoders.h"
+#include "imu.h"
 #include "motores.h"
 #include "tareas.h"
 
@@ -41,7 +43,7 @@ static void iniciar_nvs(void)
 
 void app_main(void)
 {
-    printf("\nStriker v3 (P4b: encoders y ULP). Robot de menuconfig: %s.\n", motores_robot_nombre());
+    printf("\nStriker v3 (P4c: IMU TM151). Robot de menuconfig: %s.\n", motores_robot_nombre());
     iniciar_nvs();
     /* Pila de red y bucle de eventos: antes de las tareas que abren sockets. */
     ESP_ERROR_CHECK(esp_netif_init());
@@ -49,6 +51,9 @@ void app_main(void)
     /* ULP y ADC1 desde el Core 0, antes de las tareas: su interrupcion queda
      * en este nucleo. T_supervisor revisa el resultado en Boot. */
     encoders_iniciar();
+    /* UART de la IMU, tambien desde el Core 0: su interrupcion no retrasa la
+     * activacion de T_ctrl en el Core 1. T_supervisor informa el resultado. */
+    imu_iniciar();
     tareas_crear();
     printf("Escriba 'help' para ver los comandos.\n");
     consola_iniciar();

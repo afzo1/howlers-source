@@ -11,13 +11,18 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define MED_CASILLAS 200 /* casillas de 1 us; la ultima junta todo lo que se pasa */
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define MED_CASILLAS 200 /* casillas (de 1 us si no se dice otra cosa); la ultima junta todo lo que se pasa */
 
 typedef struct {
     const char *nombre;      /* nombre corto para la consola */
     const char *descripcion;
     uint32_t ticks_por_us;   /* 10 = gptimer, 240 = ciclos de CPU, 80 = captura, 1 = us */
     int32_t base_us;         /* valor (en us) de la casilla 0 */
+    uint32_t ancho_us;       /* ancho de cada casilla en us (0 = 1 us) */
     volatile uint32_t seq;   /* seqlock: impar mientras el escritor actualiza */
     uint32_t gen;            /* generacion del ultimo "stats reset" aplicado */
     uint32_t n;
@@ -30,6 +35,15 @@ typedef struct {
 
 #define MEDIDOR(nom, desc, tpu, base) \
     { .nombre = (nom), .descripcion = (desc), .ticks_por_us = (tpu), .base_us = (base) }
+/* Con casillas de 'ancho' us (para medidas de varios ms, como la respuesta de
+ * la IMU: con 50 us, las 200 casillas cubren 10 ms). */
+#define MEDIDOR_ANCHO(nom, desc, tpu, base, ancho) \
+    { .nombre = (nom), .descripcion = (desc), .ticks_por_us = (tpu), .base_us = (base), .ancho_us = (ancho) }
+/* Ancho de casilla de un medidor, en us. */
+static inline uint32_t med_ancho_us(const medidor_t *m)
+{
+    return m->ancho_us ? m->ancho_us : 1u;
+}
 
 /* Agrega una muestra (en ticks del medidor). Solo la llama su escritor. */
 void med_registrar(medidor_t *m, uint32_t ticks);
@@ -50,6 +64,11 @@ extern medidor_t g_med_periodo;
 extern medidor_t g_med_duracion;
 extern medidor_t g_med_cap_periodo;
 extern medidor_t g_med_cap_ancho;
+/* Medidores de T_imu (P4c; los escribe T_imu en imu.cpp). Casillas anchas:
+ * la respuesta de la IMU tarda milisegundos. */
+extern medidor_t g_med_imu_inicio; /* de la liberacion de T_imu al inicio de su trabajo */
+extern medidor_t g_med_imu_resp;   /* del pedido a la respuesta completa (solo las validas) */
+extern medidor_t g_med_imu_cpu;    /* CPU de cada transaccion, sin la espera */
 
 /* Contadores de T_ctrl desde el arranque. */
 extern volatile uint32_t g_activaciones;
@@ -100,3 +119,7 @@ typedef struct {
 /* Mide durante ms milisegundos (bloquea a quien llama). Acepta GPIO 9 a 14
  * salvo el pin de medida activo. Devuelve false si el pin no sirve o falla. */
 bool med_pulso_medir(int pin, uint32_t ms, med_pulso_t *r);
+
+#ifdef __cplusplus
+}
+#endif

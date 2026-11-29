@@ -16,6 +16,11 @@
  * de sensores; con los motores armados, el ULP vigila el latido de T_ctrl y
  * T_supervisor atiende su aviso (parada y Falla). Cada 10 s calibra el reloj
  * del ULP. Tras cada orden de prueba escribe la velocidad media medida.
+ *
+ * Desde P4c: la IMU TM151 tambien es real. La guarda de sensores pide
+ * encoders al dia e IMU al dia (respuesta de hace 2,5 periodos o menos); en
+ * Teleop, Ruta o Autotune, 500 ms sin respuesta de la IMU llevan a Falla
+ * (sensores), con 1 ms de resolucion. 'simular imu muda' prueba esa falla.
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -31,6 +36,7 @@
 #include "freertos/task.h"
 
 #include "encoders.h"
+#include "imu.h"
 #include "medicion.h"
 #include "motores.h"
 #include "primitivas.h"
@@ -49,6 +55,13 @@
 /* Medida de una orden de prueba: T_ctrl la cierra 1 ms despues de terminarla;
  * si no esta en este plazo, no se escribe. */
 #define PLAZO_MEDIDA_US 200000
+/* IMU sin respuesta en un modo que mueve el robot: SensorFault (Entrega 1,
+ * seccion 3.10). */
+#define IMU_FALLA_MS 500
+/* Para escribir en la consola que la IMU dejo de responder. */
+#define IMU_PERDIDA_MS 100
+/* En el arranque, espera hasta esto la primera respuesta de la IMU. */
+#define IMU_ESPERA_ARRANQUE_MS 300
 
 static TaskHandle_t s_tarea;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED; /* protege s_publico */
@@ -83,6 +96,10 @@ static int64_t s_medida_hasta_us;
 static bool s_vig_prueba;           /* prueba_vigilancia en curso: no se confirma el aviso */
 static int64_t s_vig_prueba_t0_us;
 static int64_t s_proxima_cal_us;    /* proxima calibracion del reloj del ULP */
+
+/* IMU (P4c). */
+static bool s_imu_respondia;        /* para escribir solo los cambios */
+static bool s_imu_alguna;           /* ya respondio alguna vez */
 
 static sup_estado_t s_publico; /* copia para la consola (s_mux) */
 static parametros_t s_params;  /* ParamStore en RAM (mx_params) */
@@ -145,12 +162,28 @@ static bool latido_vigente(int64_t ahora)
     return s_hay_latido && (ahora - s_t_latido_us) < PLAZO_ENLACE_US;
 }
 
+/* Con robot, encoders e IMU son reales; sin robot (segunda placa) se simulan
+ * con 'simular sensores', como en P3b. */
+static bool sensores_listos(void)
+{
+    if (encoders_hay()) {
+        return encoders_ok() && imu_al_dia();
+    }
+    return s_sim_sensores;
+}
+
+/* Modos en que el robot se mueve (los que piden sensores para entrar). */
+static bool en_movimiento(modo_t m)
+{
+    return m == MODO_TELEOP || m == MODO_RUTA || m == MODO_AUTOTUNE;
+}
+
 /* La causa de la falla ya no esta? */
 static bool falla_resuelta(void)
 {
     switch (s_falla) {
     case FALLA_SENSORES:
-        return s_sim_sensores;
+        return sensores_listos();
     case FALLA_DESBORDE:
         return true; /* pasajera: basta con que el operador rearme */
     case FALLA_ULP:
@@ -166,9 +199,7 @@ static guardas_t guardas(int64_t ahora)
 {
     guardas_t g = {
         .bateria_ok = true,              /* E2: no hay medicion de bateria (D18) */
-        /* Con robot, los encoders son reales; la IMU se simula hasta P4c.
-         * Sin robot (segunda placa) todo se simula, como en P3b. */
-        .sensores_ok = encoders_hay() ? (encoders_ok() && s_sim_sensores) : s_sim_sensores,
+        .sensores_ok = sensores_listos(),
         .enlace_ok = latido_vigente(ahora),
         .estimador_listo = s_sim_estimador,
         .falla_resuelta = falla_resuelta(),
@@ -341,11 +372,7 @@ static void simular(const comando_t *c, int64_t ahora)
     switch ((sim_t)c->arg) {
     case SIM_SENSORES_ON:
         s_sim_sensores = true;
-        if (encoders_hay()) {
-            sup_log(ahora, "simulacion: IMU lista (hasta P4c; los encoders ya son reales)");
-        } else {
-            sup_log(ahora, "simulacion: sensores listos (sin robot, como en P3b)");
-        }
+        sup_log(ahora, "simulacion: sensores listos (sin robot, como en P3b)");
         break;
     case SIM_SENSORES_OFF:
         s_sim_sensores = false;
@@ -366,6 +393,22 @@ static void simular(const comando_t *c, int64_t ahora)
         s_sim_estimador = false;
         sup_log(ahora, "simulacion: estimador no listo");
         break;
+    case SIM_IMU_MUDA:
+    case SIM_IMU_NORMAL: {
+        bool muda = ((sim_t)c->arg == SIM_IMU_MUDA);
+        if (!imu_hay() || !imu_inicio_ok()) {
+            sup_log(ahora, "simulacion: no hay IMU que silenciar (sin robot o sin UART)");
+            break;
+        }
+        imu_simular_muda(muda);
+        if (muda) {
+            sup_log(ahora, "simulacion: IMU muda; T_imu deja de enviar el pedido%s",
+                    en_movimiento(s_modo) ? " (en movimiento: falla a los 500 ms)" : "");
+        } else {
+            sup_log(ahora, "simulacion: IMU normal; T_imu vuelve a enviar el pedido");
+        }
+        break;
+    }
     }
     guardar_params();
 }
@@ -619,6 +662,48 @@ static void revisar_enlace(int64_t ahora)
     }
 }
 
+/* IMU (P4c): escribe cuando responde por primera vez, cuando deja de
+ * responder y cuando vuelve; en un modo que mueve el robot, 500 ms sin
+ * respuesta llevan a Falla (sensores). */
+static void revisar_imu(int64_t ahora)
+{
+    if (!imu_hay() || !imu_inicio_ok()) {
+        return;
+    }
+    uint32_t edad = imu_edad_ms();
+    if (edad < IMU_PERDIDA_MS) {
+        if (!s_imu_respondia) {
+            imu_estado_t e;
+            imu_estado(&e);
+            if (s_imu_alguna) {
+                sup_log(ahora, "imu: la TM151 volvio a responder (rumbo %.1f grados)", (double)e.rumbo_gr);
+            } else {
+                sup_log(ahora, "imu: primera respuesta de la TM151 a los %lu ms del arranque (rumbo %.1f grados)",
+                        (unsigned long)e.primera_ms, (double)e.rumbo_gr);
+            }
+        }
+        s_imu_respondia = true;
+        s_imu_alguna = true;
+    } else if (s_imu_respondia) {
+        imu_estado_t e;
+        imu_estado(&e);
+        sup_log(ahora, "imu: la TM151 no responde hace %lu ms (ultimo error: %s)", (unsigned long)edad,
+                e.ultimo_error[0] ? e.ultimo_error : "ninguno");
+        s_imu_respondia = false;
+    }
+    if (en_movimiento(s_modo) && edad >= IMU_FALLA_MS) {
+        modo_t antes = s_modo;
+        modo_t despues = aplicar(EV_FALLA_SENSORES, FALLA_SENSORES, ahora);
+        if (edad == IMU_NUNCA) {
+            sup_log(ahora, "IMU sin respuesta desde el arranque con el robot en movimiento: %s -> %s",
+                    modos_nombre(antes), modos_nombre(despues));
+        } else {
+            sup_log(ahora, "IMU sin respuesta hace %lu ms con el robot en movimiento: %s -> %s", (unsigned long)edad,
+                    modos_nombre(antes), modos_nombre(despues));
+        }
+    }
+}
+
 /* Parte periodica (cada 20 ms): por ahora, la linea del comando "conteo". */
 static void trabajo_periodico(void)
 {
@@ -655,6 +740,14 @@ static TickType_t calcular_espera(TickType_t proximo)
         TickType_t t_prueba = (falta_us <= 0) ? 0 : (TickType_t)((falta_us + 999) / 1000);
         if (t_prueba < espera) {
             espera = t_prueba;
+        }
+    }
+    if (imu_hay() && imu_inicio_ok() && en_movimiento(s_modo)) {
+        /* Despertar justo cuando la IMU cumpliria 500 ms sin responder. */
+        uint32_t edad = imu_edad_ms();
+        TickType_t t_imu = (edad >= IMU_FALLA_MS) ? 0 : pdMS_TO_TICKS(IMU_FALLA_MS - edad);
+        if (t_imu < espera) {
+            espera = t_imu;
         }
     }
     return espera;
@@ -712,6 +805,35 @@ void tarea_supervisor(void *arg)
                 (unsigned long)encoders_tam_programa());
     }
     s_proxima_cal_us = esp_timer_get_time() + CALIBRAR_ULP_US;
+    /* IMU (P4c). T_imu ya pide angulos desde que arrancaron las tareas; si la
+     * TM151 no responde, el robot igual pasa a Idle, pero no a los modos que
+     * lo mueven (guarda de sensores). */
+    if (!imu_hay()) {
+        sup_log(ahora, "imu: sin robot, no se toca la UART");
+    } else if (!imu_inicio_ok()) {
+        sup_log(ahora, "imu: ERROR al abrir la UART: %s (sin IMU: solo modo calibracion)", imu_error());
+    } else {
+        for (int i = 0; i < IMU_ESPERA_ARRANQUE_MS / 10 && imu_edad_ms() == IMU_NUNCA; i++) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+        imu_estado_t ie;
+        imu_estado(&ie);
+        ahora = esp_timer_get_time();
+        if (ie.hay_respuesta) {
+            sup_log(ahora,
+                    "imu: TM151 en UART%d (TX %d, RX %d, %lu baudios) responde; rumbo %.1f grados; T_imu cada %lu ms",
+                    ie.puerto, ie.tx, ie.rx, (unsigned long)ie.baudios, (double)ie.rumbo_gr,
+                    (unsigned long)ie.periodo_ms);
+            s_imu_respondia = true;
+            s_imu_alguna = true;
+        } else {
+            sup_log(ahora,
+                    "imu: TM151 en UART%d (TX %d, RX %d, %lu baudios) SIN RESPUESTA en %lu pedidos (%s); sin IMU no "
+                    "se pasa a teleop, ruta ni autotune",
+                    ie.puerto, ie.tx, ie.rx, (unsigned long)ie.baudios, (unsigned long)ie.pedidos,
+                    ie.ultimo_error[0] ? ie.ultimo_error : "sin error");
+        }
+    }
     bool init_ok = primitivas_listas() && esp_psram_is_initialized() && motores_ok;
     modo_t m = aplicar(init_ok ? EV_INIT_OK : EV_INIT_FALLO, FALLA_ARRANQUE, ahora);
     sup_log(ahora, "arranque %s: boot -> %s", init_ok ? "correcto" : "con errores", modos_nombre(m));
@@ -746,6 +868,7 @@ void tarea_supervisor(void *arg)
                     modos_nombre(antes), modos_nombre(despues));
         }
         revisar_enlace(esp_timer_get_time());
+        revisar_imu(esp_timer_get_time());
         revisar_prueba(esp_timer_get_time());
         revisar_medida(esp_timer_get_time());
         revisar_prueba_vigilancia(esp_timer_get_time());

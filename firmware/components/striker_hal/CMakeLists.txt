@@ -1,15 +1,16 @@
 # striker_hal: capa de acceso al hardware de Striker v3 (I2C, UART, MCPWM, GPIO,
 # ADC/ULP y NVS). Es duena de cada bus y de su mutex.
 # Ver docs/striker_v3/02_arquitectura_capas.md. Trae el canal MCPWM de los ESC
-# (P4a) y los encoders leidos por el ULP-RISC-V con su vigilante (P4b); los
-# demas perifericos llegan con sus paquetes.
+# (P4a), los encoders leidos por el ULP-RISC-V con su vigilante (P4b) y el
+# puerto UART de la IMU TM151 (P4c); los demas perifericos llegan con sus
+# paquetes.
 idf_component_register(
-    SRCS "src/esc_pwm.cpp" "src/ulp_encoders.c"
+    SRCS "src/esc_pwm.cpp" "src/ulp_encoders.c" "src/uart_port.cpp"
     INCLUDE_DIRS "include"
     # ulp, soc y esp_adc van en REQUIRES (no en PRIV_REQUIRES): ESP-IDF compila
     # el programa del ULP solo con las rutas publicas de este componente.
     REQUIRES striker_core esp_driver_mcpwm ulp soc esp_adc
-    PRIV_REQUIRES esp_driver_gpio esp_timer esp_hw_support
+    PRIV_REQUIRES esp_driver_gpio esp_driver_uart esp_timer esp_hw_support
 )
 
 # Programa del ULP-RISC-V (ulp/ulp_main.c). ESP-IDF lo compila aparte, lo

@@ -4,7 +4,7 @@
  * Medicion (P3a): estado, stats, stats reset, hist, pin_medida, carga_ctrl,
  * conteo, perdidas. Modos y red (P3b): modo, rearmar, simular, red, params,
  * colas, prueba_perdidas. Motores (P4a): esc, motor, parar, medir_pulso.
- * Encoders y ULP (P4b): encoders, ulp, prueba_vigilancia.
+ * Encoders y ULP (P4b): encoders, ulp, prueba_vigilancia. IMU (P4c): imu.
  * Solo "motor" mueve un motor, y solo en modo calibracion, con el robot
  * elegido en menuconfig y con limite de potencia y de tiempo (lo revisa
  * T_supervisor). La consola corre en el Core 0.
@@ -25,6 +25,7 @@
 
 #include "consola.h"
 #include "encoders.h"
+#include "imu.h"
 #include "medicion.h"
 #include "mensajes.h"
 #include "modos.h"
@@ -44,8 +45,8 @@
 #endif
 
 static medidor_t *const MEDIDORES[] = {
-    &g_med_lat_isr, &g_med_activacion, &g_med_periodo,
-    &g_med_duracion, &g_med_cap_periodo, &g_med_cap_ancho,
+    &g_med_lat_isr,    &g_med_activacion, &g_med_periodo,  &g_med_duracion, &g_med_cap_periodo,
+    &g_med_cap_ancho,  &g_med_imu_inicio, &g_med_imu_resp, &g_med_imu_cpu,
 };
 #define NUM_MEDIDORES ((int)(sizeof(MEDIDORES) / sizeof(MEDIDORES[0])))
 
@@ -171,10 +172,11 @@ static void imprimir_medidor(const medidor_t *m)
         }
     }
     char p999[16];
+    const long ancho = (long)med_ancho_us(c);
     if (casilla >= MED_CASILLAS) {
-        snprintf(p999, sizeof(p999), ">%ld", (long)(c->base_us + MED_CASILLAS));
+        snprintf(p999, sizeof(p999), ">%ld", (long)c->base_us + MED_CASILLAS * ancho);
     } else {
-        snprintf(p999, sizeof(p999), "<=%ld", (long)(c->base_us + casilla + 1));
+        snprintf(p999, sizeof(p999), "<=%ld", (long)c->base_us + (casilla + 1) * ancho);
     }
     printf("%-12s %9lu %9.2f %9.2f %9.2f %9s %9.2f\n", c->nombre, (unsigned long)c->n, min, prom, max, p999, max - min);
 }
@@ -259,6 +261,26 @@ static void imprimir_wifi_corto(void)
     }
 }
 
+static void imprimir_imu_corto(void)
+{
+    imu_estado_t e;
+    imu_estado(&e);
+    if (!e.hay) {
+        printf("  imu: sin robot (no se toca la UART)\n");
+    } else if (!e.inicio_ok) {
+        printf("  imu: la UART NO abrio (%s)\n", imu_error());
+    } else if (!e.hay_respuesta) {
+        printf("  imu: TM151 SIN RESPUESTA desde el arranque (%lu pedidos)%s\n", (unsigned long)e.pedidos,
+               e.muda ? "; simulada muda" : "");
+    } else if (imu_al_dia()) {
+        printf("  imu: TM151 al dia (respuesta de hace %lu ms), rumbo %+.1f grados%s\n", (unsigned long)e.edad_ms,
+               (double)e.rumbo_gr, e.muda ? "; simulada muda" : "");
+    } else {
+        printf("  imu: TM151 SIN RESPUESTA hace %lu ms (%s)%s\n", (unsigned long)e.edad_ms,
+               e.ultimo_error[0] ? e.ultimo_error : "sin error", e.muda ? "; simulada muda" : "");
+    }
+}
+
 /* ---------------------------------------------------------------------- */
 
 static int cmd_estado(int argc, char **argv)
@@ -267,7 +289,7 @@ static int cmd_estado(int argc, char **argv)
     sup_estado_t e;
     supervisor_estado(&e);
     int pin = med_pin_actual();
-    printf("Striker v3 (P4b: encoders y ULP)\n");
+    printf("Striker v3 (P4c: IMU TM151)\n");
     imprimir_robot_corto();
     if (!encoders_hay()) {
         printf("  encoders: sin robot (el ULP no arranca)\n");
@@ -277,6 +299,7 @@ static int cmd_estado(int argc, char **argv)
         printf("  encoders: %s; vigilante del ULP %s\n", encoders_ok() ? "al dia" : "SIN RONDAS NUEVAS",
                motores_armados() ? "activo (motores armados)" : "en espera (motores desarmados)");
     }
+    imprimir_imu_corto();
     if (e.falla != FALLA_NINGUNA) {
         printf("  modo: %s (causa: %s)\n", modos_nombre(e.modo), supervisor_nombre_falla(e.falla));
     } else {
@@ -284,7 +307,7 @@ static int cmd_estado(int argc, char **argv)
     }
     printf("  guardas: latido %s | sensores %s (%s) | estimador %s (simulado) | bateria si (sin medicion)\n",
            si_no(e.guardas.enlace_ok), si_no(e.guardas.sensores_ok),
-           encoders_hay() ? "encoders reales, IMU simulada" : "simulados", si_no(e.guardas.estimador_listo));
+           encoders_hay() ? "encoders e IMU reales" : "simulados", si_no(e.guardas.estimador_listo));
     imprimir_wifi_corto();
     printf("  encendido hace: %.1f s\n", (double)esp_timer_get_time() / 1e6);
     printf("  activaciones de T_ctrl: %lu (perdidas: %lu; detalle con 'perdidas')\n", (unsigned long)g_activaciones,
@@ -387,18 +410,20 @@ static int cmd_hist(int argc, char **argv)
         return 1;
     }
     med_copiar(m, &s_copia);
-    printf("# %s: %s\n# %lu muestras. Casillas de 1 us (borde inferior). CSV:\nus,muestras\n",
-           s_copia.nombre, s_copia.descripcion, (unsigned long)s_copia.n);
+    const long ancho = (long)med_ancho_us(&s_copia);
+    printf("# %s: %s\n# %lu muestras. Casillas de %ld us (borde inferior). CSV:\nus,muestras\n",
+           s_copia.nombre, s_copia.descripcion, (unsigned long)s_copia.n, ancho);
     if (s_copia.bajo) {
         printf("<%ld,%lu\n", (long)s_copia.base_us, (unsigned long)s_copia.bajo);
     }
     for (int i = 0; i < MED_CASILLAS; i++) {
         if (s_copia.hist[i]) {
-            printf("%ld,%lu\n", (long)(s_copia.base_us + i), (unsigned long)s_copia.hist[i]);
+            printf("%ld,%lu\n", (long)s_copia.base_us + i * ancho, (unsigned long)s_copia.hist[i]);
         }
     }
     if (s_copia.hist[MED_CASILLAS]) {
-        printf(">=%ld,%lu\n", (long)(s_copia.base_us + MED_CASILLAS), (unsigned long)s_copia.hist[MED_CASILLAS]);
+        printf(">=%ld,%lu\n", (long)s_copia.base_us + MED_CASILLAS * ancho,
+               (unsigned long)s_copia.hist[MED_CASILLAS]);
     }
     return 0;
 }
@@ -482,7 +507,8 @@ static int cmd_modo(int argc, char **argv)
         printf("Modo: %s%s%s%s. Uso: modo <idle|teleop|ruta|autotune|calibracion>\n", modos_nombre(e.modo),
                e.falla ? " (causa: " : "", e.falla ? supervisor_nombre_falla(e.falla) : "", e.falla ? ")" : "");
         printf("Para pasar de idle a otro modo hace falta el latido de la PC y, salvo calibracion, sensores listos\n");
-        printf("(en P3b se simulan con 'simular sensores on'). Ruta pide ademas el estimador ('simular estimador on').\n");
+        printf("(con robot, encoders e IMU al dia; sin robot se simulan con 'simular sensores on'). Ruta pide ademas\n");
+        printf("el estimador ('simular estimador on').\n");
         printf("Las pruebas de motor ('motor') solo se aceptan en calibracion.\n");
         return 0;
     }
@@ -517,10 +543,22 @@ static int cmd_simular(int argc, char **argv)
         } else if (strcmp(argv[2], "off") == 0) {
             sim = SIM_ESTIMADOR_OFF;
         }
+    } else if (argc >= 3 && strcmp(argv[1], "imu") == 0) {
+        if (strcmp(argv[2], "muda") == 0) {
+            sim = SIM_IMU_MUDA;
+        } else if (strcmp(argv[2], "normal") == 0) {
+            sim = SIM_IMU_NORMAL;
+        }
     }
     if (sim < 0) {
-        printf("Uso: simular sensores <on|off|falla> | simular estimador <on|off>\n");
-        printf("Con robot, 'sensores' simula solo la IMU (los encoders son reales desde P4b); se quita en P4c.\n");
+        printf("Uso: simular sensores <on|off|falla> (solo sin robot) | simular imu <muda|normal> (con robot) |\n"
+               "     simular estimador <on|off>\n");
+        return 1;
+    }
+    bool sim_sensores = (sim == SIM_SENSORES_ON || sim == SIM_SENSORES_OFF || sim == SIM_SENSORES_FALLA);
+    if (sim_sensores && encoders_hay()) {
+        printf("Con robot, los encoders y la IMU son reales: 'simular sensores' es solo para la placa sin robot.\n");
+        printf("Para probar la falla de la IMU: 'simular imu muda' (y 'simular imu normal' para volver).\n");
         return 1;
     }
     return enviar_al_supervisor(CMD_SIMULAR, (uint8_t)sim) ? 0 : 1;
@@ -1006,6 +1044,146 @@ static int cmd_prueba_vigilancia(int argc, char **argv)
     return enviar_al_supervisor(CMD_PRUEBA_VIGILANCIA, 0) ? 0 : 1;
 }
 
+/* ---------------------------------------------------------------------- */
+/* IMU (P4c)                                                               */
+/* ---------------------------------------------------------------------- */
+
+/* Contadores de la IMU (desde el arranque, o la diferencia entre dos copias). */
+static void imprimir_imu_contadores(const imu_estado_t *a, const imu_estado_t *b)
+{
+#define DIF(campo) ((unsigned long)(b->campo - (a ? a->campo : 0u)))
+    printf("  pedidos %lu: respuestas %lu, sin respuesta %lu, incompletas %lu, CRC malo %lu, otras tramas %lu\n",
+           DIF(pedidos), DIF(respuestas), DIF(sin_respuesta), DIF(incompletas), DIF(crc_malo), DIF(otras));
+    printf("  cabecera corrida %lu, marca de tiempo repetida %lu, sin pedido por 'imu muda' %lu\n", DIF(corridas),
+           DIF(repetidas), DIF(mudas));
+#undef DIF
+}
+
+/* Diferencia entre dos rumbos, llevada a (-180, 180]. */
+static float dif_rumbo(float a, float b)
+{
+    float d = a - b;
+    while (d > 180.0f) {
+        d -= 360.0f;
+    }
+    while (d <= -180.0f) {
+        d += 360.0f;
+    }
+    return d;
+}
+
+#define IMU_POR_SEG 5
+
+static int cmd_imu(int argc, char **argv)
+{
+    anotar_comando(argc, argv);
+    int s = 10;
+    if (argc >= 2 && (!leer_entero(argv[1], &s) || s < 0 || s > 120)) {
+        printf("Uso: imu [segundos 0..120]   (por defecto 10; con 0 solo escribe los contadores)\n");
+        return 1;
+    }
+    imu_estado_t e0;
+    imu_estado(&e0);
+    if (!e0.hay) {
+        printf("Sin robot: no se toca la UART. Elija Striker 1 en idf.py menuconfig -> 'Striker v3: robot y motores'.\n");
+        return 1;
+    }
+    if (!e0.inicio_ok) {
+        printf("La UART de la IMU no abrio: %s. Ver los mensajes del arranque.\n", imu_error());
+        return 1;
+    }
+    printf("IMU TM151 en UART%d (TX GPIO %d -> IMU, IMU -> RX GPIO %d), %lu baudios. T_imu cada %lu ms; espera "
+           "maxima de la respuesta %lu ms.%s\n",
+           e0.puerto, e0.tx, e0.rx, (unsigned long)e0.baudios, (unsigned long)e0.periodo_ms,
+           (unsigned long)e0.espera_ms, e0.muda ? " SIMULADA MUDA ('simular imu normal' la devuelve)." : "");
+    if (e0.hay_respuesta) {
+        printf("Primera respuesta a los %lu ms del arranque; la ultima, hace %lu ms (identificador de la IMU %u).\n",
+               (unsigned long)e0.primera_ms, (unsigned long)e0.edad_ms, (unsigned)e0.de_id);
+    } else {
+        printf("La IMU no ha respondido desde el arranque.\n");
+    }
+    printf("Desde el arranque:\n");
+    imprimir_imu_contadores(NULL, &e0);
+    if (e0.ultimo_error[0]) {
+        printf("  ultimo error: %s, hace %lu ms\n", e0.ultimo_error,
+               (unsigned long)((uint32_t)(esp_timer_get_time() / 1000) - e0.ultimo_error_ms));
+    }
+    if (s == 0) {
+        return 0;
+    }
+
+    printf("Angulos de la TM151 (grados), %d veces por segundo durante %d s. Enter para terminar antes.\n",
+           IMU_POR_SEG, s);
+    uart_flush_input(CONFIG_ESP_CONSOLE_UART_NUM);
+    float primeros[IMU_POR_SEG];
+    float ultimos[IMU_POR_SEG];
+    int n = 0;
+    float previo = 0.0f, acumulado = 0.0f, umin = 0.0f, umax = 0.0f;
+    float amin = 1e9f, amax = -1e9f, cmin = 1e9f, cmax = -1e9f;
+    imu_estado_t e = e0;
+    int64_t t0 = esp_timer_get_time();
+    for (int k = 0; k < s * IMU_POR_SEG; k++) {
+        imu_estado(&e);
+        if (!e.hay_respuesta) {
+            printf("(sin respuesta todavia)\n");
+        } else {
+            printf("rumbo %+8.2f  alabeo %+7.2f  cabeceo %+7.2f  giro %+7.1f gr/s  hace %3lu ms%s\n",
+                   (double)e.rumbo_gr, (double)e.alabeo_gr, (double)e.cabeceo_gr, (double)e.giro_gr_s,
+                   (unsigned long)e.edad_ms, imu_al_dia() ? "" : "  (SIN RESPUESTA NUEVA)");
+            /* Rumbo acumulado sin saltos de 360 grados. */
+            if (n == 0) {
+                acumulado = 0.0f;
+                umin = umax = 0.0f;
+            } else {
+                acumulado += dif_rumbo(e.rumbo_gr, previo);
+            }
+            previo = e.rumbo_gr;
+            if (acumulado < umin) {
+                umin = acumulado;
+            }
+            if (acumulado > umax) {
+                umax = acumulado;
+            }
+            if (n < IMU_POR_SEG) {
+                primeros[n] = acumulado;
+            }
+            ultimos[n % IMU_POR_SEG] = acumulado;
+            amin = fminf(amin, e.alabeo_gr);
+            amax = fmaxf(amax, e.alabeo_gr);
+            cmin = fminf(cmin, e.cabeceo_gr);
+            cmax = fmaxf(cmax, e.cabeceo_gr);
+            n++;
+        }
+        if (consola_tecla_pulsada()) {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(1000 / IMU_POR_SEG));
+    }
+    double dur = (double)(esp_timer_get_time() - t0) / 1e6;
+    printf("Resumen de %d lecturas en %.1f s:\n", n, dur);
+    if (n > 0) {
+        int np = (n < IMU_POR_SEG) ? n : IMU_POR_SEG;
+        double ini = 0.0, fin = 0.0;
+        for (int i = 0; i < np; i++) {
+            ini += primeros[i];
+            fin += ultimos[i];
+        }
+        ini /= np;
+        fin /= np;
+        float rumbo_ini = e0.hay_respuesta ? e0.rumbo_gr : e.rumbo_gr;
+        printf("  rumbo: cambio %+.2f grados (promedio del ultimo segundo menos el del primero); variacion total "
+               "%.2f grados (maximo menos minimo)\n",
+               fin - ini, (double)(umax - umin));
+        printf("  rumbo al empezar %+.2f y al terminar %+.2f grados; alabeo %+.2f..%+.2f; cabeceo %+.2f..%+.2f\n",
+               (double)rumbo_ini, (double)e.rumbo_gr, (double)amin, (double)amax, (double)cmin, (double)cmax);
+    }
+    printf("Durante la lectura:\n");
+    imprimir_imu_contadores(&e0, &e);
+    printf("En reposo, el plan pide que el rumbo varie menos de 0,5 grados en 10 s. Al girar el robot 90 grados,\n");
+    printf("el cambio debe dar 90 +- 3 grados; su signo dice hacia donde crece el rumbo.\n");
+    return 0;
+}
+
 void consola_iniciar(void)
 {
     esp_console_repl_t *repl = NULL;
@@ -1027,7 +1205,7 @@ void consola_iniciar(void)
         {.command = "perdidas", .help = "Cuando se perdio cada activacion, junto a los ultimos comandos", .func = cmd_perdidas},
         {.command = "modo", .help = "Ver o pedir un modo: modo [idle|teleop|ruta|autotune|calibracion]", .func = cmd_modo},
         {.command = "rearmar", .help = "Salir de falla, si la causa ya no esta", .func = cmd_rearmar},
-        {.command = "simular", .help = "Solo P3b: simular sensores <on|off|falla> | simular estimador <on|off>", .func = cmd_simular},
+        {.command = "simular", .help = "simular sensores <on|off|falla> (sin robot) | simular imu <muda|normal> | simular estimador <on|off>", .func = cmd_simular},
         {.command = "red", .help = "WiFi, latidos, perdidas del enlace y telemetria. 'red reset' reinicia", .func = cmd_red},
         {.command = "params", .help = "Parametros: plazos, red (sin mostrar la clave) y simulaciones", .func = cmd_params},
         {.command = "colas", .help = "Primitivas de FreeRTOS entre tareas y su ocupacion", .func = cmd_colas},
@@ -1039,6 +1217,7 @@ void consola_iniciar(void)
         {.command = "encoders", .help = "Encoders leidos por el ULP: mV, angulo y velocidad: encoders [segundos]", .func = cmd_encoders},
         {.command = "ulp", .help = "ULP: rondas contadas, tiempo de las conversiones, seqlock y vigilante: ulp [segundos]", .func = cmd_ulp},
         {.command = "prueba_vigilancia", .help = "Solo en calibracion: T_ctrl deja de latir y el ULP reinicia el chip", .func = cmd_prueba_vigilancia},
+        {.command = "imu", .help = "IMU TM151: contadores y angulos 5 veces por segundo: imu [segundos] (0 = solo contadores)", .func = cmd_imu},
     };
     for (size_t i = 0; i < sizeof(comandos) / sizeof(comandos[0]); i++) {
         ESP_ERROR_CHECK(esp_console_cmd_register(&comandos[i]));

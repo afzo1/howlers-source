@@ -37,6 +37,12 @@ medidor_t g_med_periodo = MEDIDOR("periodo", "Periodo entre ISR del gptimer (con
 medidor_t g_med_duracion = MEDIDOR("duracion", "Duracion del trabajo de T_ctrl (contador de ciclos)", 240, 0);
 medidor_t g_med_cap_periodo = MEDIDOR("cap_periodo", "Periodo en el pin de medida (captura MCPWM)", 80, 900);
 medidor_t g_med_cap_ancho = MEDIDOR("cap_ancho", "Ancho del pulso en el pin de medida (captura MCPWM)", 80, 0);
+/* T_imu (P4c): inicio en casillas de 10 us (hasta 2 ms) y respuesta en casillas de 50 us (hasta 10 ms). */
+medidor_t g_med_imu_inicio = MEDIDOR_ANCHO("imu_inicio", "T_imu: de su liberacion al inicio de su trabajo", 1, 0, 10);
+medidor_t g_med_imu_resp =
+    MEDIDOR_ANCHO("imu_resp", "TM151: del pedido a la respuesta completa (solo las validas)", 1, 0, 50);
+medidor_t g_med_imu_cpu =
+    MEDIDOR("imu_cpu", "TM151: CPU de cada transaccion, sin la espera (contador de ciclos)", 240, 0);
 
 volatile uint32_t g_activaciones;
 volatile uint32_t g_perdidas;
@@ -83,7 +89,11 @@ void IRAM_ATTR med_registrar(medidor_t *m, uint32_t ticks)
     if (us < 0) {
         m->bajo++;
     } else {
-        m->hist[(us < MED_CASILLAS) ? us : MED_CASILLAS]++;
+        uint32_t casilla = (uint32_t)us;
+        if (m->ancho_us > 1u) {
+            casilla /= m->ancho_us; /* division entera por hardware: sigue en IRAM */
+        }
+        m->hist[(casilla < MED_CASILLAS) ? casilla : MED_CASILLAS]++;
     }
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     m->seq++;

@@ -45,11 +45,13 @@ extern const RobotConfig kRobotElegido = {
     .encoder_range = {{{.mv_min = 320, .mv_max = 2995},
                        {.mv_min = 320, .mv_max = 2995},
                        {.mv_min = 310, .mv_max = 3000}}},
-    // control_main.h: TM151 por UART, TX 17 y RX 18.
+    // control_main.h: TM151 por UART, TX 17 y RX 18 (a 115 200 baudios, como
+    // striker_hw_test; robot-mov escribe 115600 por error de digitación).
     .imu = ImuType::Tm151Uart,
     .imu_uart = {.tx = 17, .rx = 18},
-    // control_main.h: VL53L1X en SDA 41 y SCL 42.
-    .range_i2c = {.sda = 41, .scl = 42},
+    // Sin sensor de distancia: robot-mov configura un VL53L1X en SDA 41 y
+    // SCL 42, pero el robot no lo tiene (en la Fase 1 nadie respondió en ese
+    // bus y el equipo lo confirmó). range_i2c queda sin pines.
     // Sin divisor de tensión: la batería no se mide (se revisa con el multímetro).
     // Geometría (radio de rueda, radio de la base, ángulos, signos): se mide en
     // P6b. Los signos quedan en +1: en el robot, cada motor mueve su encoder

@@ -11,7 +11,9 @@
  * red.c); T_nav arma las tramas de telemetria; T_ctrl configura los ESC del
  * robot elegido en menuconfig, y en cada activacion late para el vigilante
  * del ULP, lee los encoders (encoders.h, P4b) y escribe a los ESC la orden de
- * prueba vigente o la parada (motores.h, P4a). Las demas solo se miden.
+ * prueba vigente o la parada (motores.h, P4a); T_imu pide los angulos a la
+ * TM151 y publica la muestra (imu.h, P4c), cada 10 o 20 ms segun menuconfig.
+ * Las demas solo se miden.
  */
 #include <stdio.h>
 
@@ -23,10 +25,12 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "sdkconfig.h"
 #include "soc/gpio_reg.h"
 #include "soc/soc.h"
 
 #include "encoders.h"
+#include "imu.h"
 #include "mensajes.h"
 #include "motores.h"
 #include "primitivas.h"
@@ -64,7 +68,7 @@ enum { T_CTRL, T_IMU, T_NAV, T_RANGE, T_SUPERVISOR, T_NET, T_TELEMETRY, T_AUTOTU
 
 static tarea_info_t s_tareas[NUM_TAREAS] = {
     [T_CTRL] = TAREA("T_ctrl", 1, 22, 1, 0, PILA_CTRL),
-    [T_IMU] = TAREA("T_imu", 1, 21, 10, 0, PILA_IMU),
+    [T_IMU] = TAREA("T_imu", 1, 21, CONFIG_STRIKER_IMU_PERIODO_MS, 0, PILA_IMU),
     [T_NAV] = TAREA("T_nav", 1, 20, 10, 6, PILA_NAV),
     [T_RANGE] = TAREA("T_range", 1, 18, 50, 0, PILA_RANGE),
     [T_SUPERVISOR] = TAREA("T_supervisor", 0, 19, 20, 0, PILA_SUP),
@@ -295,14 +299,16 @@ static void tarea_periodica(void *arg)
     }
     for (;;) {
         vTaskDelayUntil(&ultimo, pdMS_TO_TICKS(t->periodo_ms));
+        /* "ultimo" es el tick en que la tarea debia activarse. */
+        int64_t liberacion = s_origen_us + (int64_t)ultimo * portTICK_PERIOD_MS * 1000;
         uint32_t c0 = esp_cpu_get_cycle_count();
         if (t == &s_tareas[T_NAV]) {
             trabajo_nav();
+        } else if (t == &s_tareas[T_IMU]) {
+            imu_ciclo(liberacion); /* espera la respuesta de la IMU: ejec incluye esa espera */
         }
         uint32_t c1 = esp_cpu_get_cycle_count();
         int64_t fin = esp_timer_get_time();
-        /* "ultimo" es el tick en que la tarea debia activarse. */
-        int64_t liberacion = s_origen_us + (int64_t)ultimo * portTICK_PERIOD_MS * 1000;
         int64_t respuesta = fin - liberacion;
         med_registrar(&t->ejec, c1 - c0);
         med_registrar(&t->resp, (respuesta > 0) ? (uint32_t)respuesta : 0);

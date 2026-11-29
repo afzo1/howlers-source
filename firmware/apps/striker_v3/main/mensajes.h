@@ -25,7 +25,7 @@ typedef enum {
     CMD_MODO,           /* pedir un modo; arg = modo_t pedido */
     CMD_PARAR,          /* volver a Idle */
     CMD_REARMAR,        /* salir de Falla, si la causa ya no esta */
-    CMD_SIMULAR,        /* solo consola, solo P3b; arg = sim_t */
+    CMD_SIMULAR,        /* solo consola; arg = sim_t */
     CMD_REINICIAR_ENLACE, /* solo consola: borra las medidas del enlace */
     CMD_MOTOR,          /* solo consola (P4a): prueba de un motor en Calibracion;
                            arg = motor (1..3), valor = % con signo, duracion_ms */
@@ -33,14 +33,18 @@ typedef enum {
                               del ULP no se confirma: el ULP reinicia el chip */
 } tipo_cmd_t;
 
-/* Simulaciones de P3b. Desde P4b los encoders son reales: "sensores" simula
- * solo la IMU (se quita en P4c). "estimador" se quita en P6b. */
+/* Simulaciones. "sensores" solo sin robot (segunda placa, como en P3b): con
+ * robot, encoders (P4b) e IMU (P4c) son reales. "imu muda" hace que T_imu no
+ * envie el pedido, como si la IMU no respondiera (escenario E5 del plan).
+ * "estimador" se quita en P6b. */
 typedef enum {
     SIM_SENSORES_OFF = 0,
     SIM_SENSORES_ON,
     SIM_SENSORES_FALLA, /* ademas de apagarlos, provoca una falla de sensores */
     SIM_ESTIMADOR_OFF,
     SIM_ESTIMADOR_ON,
+    SIM_IMU_MUDA,       /* T_imu deja de enviar el pedido */
+    SIM_IMU_NORMAL,     /* vuelve a enviarlo */
 } sim_t;
 
 typedef struct {
