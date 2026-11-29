@@ -34,6 +34,7 @@
 #include "sdkconfig.h"
 #include "striker_domain/excitation_trajectory.hpp"
 #include "striker_domain/pid_ext.hpp"
+#include "striker_domain/stall_detector.hpp"
 
 #include "primitivas.h"
 #include "robot.hpp"
@@ -52,8 +53,13 @@ Status s_error = Status::Ok;
 constexpr float kBetaPid = 0.93910146f;
 constexpr float kPeriodoS = 0.001f;  // Ts = 1 ms, como SAMPLE_TIME del banco
 constexpr float kLimiteMax = static_cast<float>(CONFIG_STRIKER_MOTOR_MAX_PCT);
-constexpr std::uint32_t kAtascoMs = 500;  // salida en el límite y rueda por debajo
-constexpr float kAtascoFraccion = 0.2f;   // del 20 % de la consigna: se detiene
+// Atasco (StallDetector): salida al 95 % del límite o más y rueda por debajo del
+// 20 % de la consigna durante 500 ms (escalón) o 1 s (autotuning); la cuenta vuelve
+// a cero tras 50 ms seguidos sin atasco.
+constexpr std::uint32_t kAtascoMs = 500;
+constexpr float kAtascoFraccion = 0.2f;
+constexpr float kAtascoFraccionSalida = 0.95f;
+constexpr std::uint32_t kAtascoGraciaMs = 50;
 constexpr std::uint32_t kRegMax = CONFIG_STRIKER_MOTOR_MAX_MS;  // una muestra por ms
 constexpr float kKpMax = 20.0f;
 constexpr float kKiMax = 0.5f;
@@ -61,17 +67,21 @@ constexpr float kKdMax = 0.5f;
 constexpr float kLimiteAutotune = static_cast<float>(CONFIG_STRIKER_AUTOTUNE_MAX_PCT);
 constexpr std::uint32_t kAtascoAutotuneMs = 1000;
 constexpr float kAtascoConsignaMin = 2.0f;  // rad/s: con consignas menores no se revisa
+constexpr striker::StallDetector::Config kAtascoEscalon{kAtascoMs, kAtascoGraciaMs, kAtascoFraccionSalida,
+                                                        kAtascoFraccion, 0.1f};
+constexpr striker::StallDetector::Config kAtascoAutotune{kAtascoAutotuneMs, kAtascoGraciaMs, kAtascoFraccionSalida,
+                                                         kAtascoFraccion, kAtascoConsignaMin};
 
 striker::PidExt s_pid[3];
 float s_medida[3];                // velocidad que ve el PID (rad/s)
 striker::WheelGains s_ganancias;  // las que usa T_ctrl (se toman de mb_gains)
-std::uint32_t s_atasco_ms = 0;
+striker::StallDetector s_atasco_escalon;
 
 // Autotuning: lo escribe solo T_ctrl.
 striker::ExcitationTrajectory s_tray;
 float s_e1[3];  // e(k-1) y e(k-2) de cada rueda, en cero al empezar cada pasada
 float s_e2[3];
-std::uint32_t s_at_atasco[3];
+striker::StallDetector s_at_atasco[3];
 volatile std::uint32_t s_at_muestras = 0;
 volatile std::uint32_t s_at_perdidas = 0;
 
@@ -195,22 +205,15 @@ float IRAM_ATTR pasoVelocidad()
             return 0.0f;
         }
         pid.reset();
-        s_atasco_ms = 0;
+        s_atasco_escalon.configure(kAtascoEscalon);
         registroIniciar(k, lim);
     }
     const float y = s_medida[i];
     const float u = pid.update(r, y);
-    // En el sentido de la consigna, sin dividir: una rueda al revés también cuenta.
-    const float y_s = (r > 0.0f) ? y : -y;
-    const float r_s = (r > 0.0f) ? r : -r;
-    if (std::fabs(u) >= lim - 0.001f && y_s < kAtascoFraccion * r_s) {
-        if (++s_atasco_ms >= kAtascoMs) {
-            registroAnotar(y, 0.0f);
-            prueba_motor_terminar(&s_prueba, PM_FIN_ATASCO);
-            return 0.0f;
-        }
-    } else {
-        s_atasco_ms = 0;
+    if (s_atasco_escalon.update(u, lim, r, y)) {
+        registroAnotar(y, 0.0f);
+        prueba_motor_terminar(&s_prueba, PM_FIN_ATASCO);
+        return 0.0f;
     }
     registroAnotar(y, u);
     return u;
@@ -239,7 +242,7 @@ void IRAM_ATTR pasoAutotune(std::uint32_t ahora_ms, float pct[3])
             s_pid[i].reset();
             s_e1[i] = 0.0f;
             s_e2[i] = 0.0f;
-            s_at_atasco[i] = 0;
+            s_at_atasco[i].configure(kAtascoAutotune);
         }
         s_tray.reset(s_prueba.consigna_rad_s);  // la escala
         s_at_muestras = 0;
@@ -257,18 +260,10 @@ void IRAM_ATTR pasoAutotune(std::uint32_t ahora_ms, float pct[3])
         const float y = s_medida[i];
         const float r = sp[i];
         const float u = s_pid[i].update(r, y);
-        // Atasco: salida en el límite y la rueda por debajo del 20 % de la
-        // consigna, en su sentido, durante 1 s.
-        const float r_s = (r > 0.0f) ? r : -r;
-        const float y_s = (r > 0.0f) ? y : -y;
-        if (r_s >= kAtascoConsignaMin && std::fabs(u) >= lim - 0.001f && y_s < kAtascoFraccion * r_s) {
-            if (++s_at_atasco[i] >= kAtascoAutotuneMs) {
-                prueba_motor_terminar(&s_prueba, PM_FIN_ATASCO);
-                pct[0] = pct[1] = pct[2] = 0.0f;
-                return;
-            }
-        } else {
-            s_at_atasco[i] = 0;
+        if (s_at_atasco[i].update(u, lim, r, y)) {
+            prueba_motor_terminar(&s_prueba, PM_FIN_ATASCO);
+            pct[0] = pct[1] = pct[2] = 0.0f;
+            return;
         }
         pct[i] = u;
         const float e = r - y;

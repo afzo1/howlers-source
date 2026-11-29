@@ -45,6 +45,8 @@ static void iniciar_nvs(void)
 void app_main(void)
 {
     printf("\nStriker v3 (P5b: autotuning). Robot de menuconfig: %s.\n", motores_robot_nombre());
+    /* Driver de la consola (UART0) antes de que otra tarea imprima. */
+    consola_preparar();
     iniciar_nvs();
     almacen_iniciar(); /* P5b: "nvs_striker", para las ganancias */
     /* Pila de red y bucle de eventos: antes de las tareas que abren sockets. */

@@ -42,3 +42,9 @@ c++ "${banderas[@]}" -I"$core" -I"$dom/include" "$aqui/prueba_excitation_traject
     "$dom/src/excitation_trajectory.cpp" "$tmp/mov_calculation_banco.o" "$tmp/banco_trayectoria.o" \
     -o "$tmp/prueba_excitation_trajectory"
 "$tmp/prueba_excitation_trajectory"
+
+# Detector de atasco (P5b): casos a mano y el bloqueo real de la rueda L en la guía 11.
+c++ "${banderas[@]}" -I"$core" -I"$dom/include" "$aqui/prueba_stall_detector.cpp" \
+    "$dom/src/stall_detector.cpp" "$dom/src/pid_ext.cpp" "$dom/src/excitation_trajectory.cpp" \
+    -o "$tmp/prueba_stall_detector"
+"$tmp/prueba_stall_detector" "$aqui/datos/atasco_guia11_rueda_l.csv"

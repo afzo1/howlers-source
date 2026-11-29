@@ -131,6 +131,7 @@ static supervisor_autotune_t s_at;
 static int64_t s_at_pausa_hasta_us;
 static portMUX_TYPE s_at_mux = portMUX_INITIALIZER_UNLOCKED;
 #define PAUSA_AUTOTUNE_US 500000 /* entre pasadas, como el banco */
+#define MAX_PASADAS_AUTOTUNE 4    /* el banco hace 2; si el servidor no converge, se corta */
 
 /* Rango seguro de las ganancias que llegan del servidor (README del banco,
  * 7.7: de ~0,25 a 4 veces las del banco). El servidor no las acota: solo les
@@ -1094,8 +1095,10 @@ static void evento_autotune(const comando_t *c, int64_t ahora)
         taskEXIT_CRITICAL(&s_at_mux);
         if (r.convergio) {
             at_terminar(ahora, true, "terminado");
+        } else if (s_at.pasada >= MAX_PASADAS_AUTOTUNE) {
+            at_terminar(ahora, false, "el servidor no convergio en 4 pasadas");
         } else {
-            s_at.pasada = 2;
+            s_at.pasada++;
             at_fase(AT_FASE_PAUSA);
             s_at_pausa_hasta_us = ahora + PAUSA_AUTOTUNE_US;
         }

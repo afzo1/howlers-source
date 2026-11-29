@@ -753,7 +753,7 @@ static int cmd_params(int argc, char **argv)
         return 1;
     }
     size_t largo_ssid = strlen(CONFIG_STRIKER_WIFI_SSID);
-    printf("Parametros (ParamStore en RAM; NVS llega con P5b):\n");
+    printf("Parametros (ParamStore en RAM; las ganancias, tambien en la NVS):\n");
     printf("  latido esperado: cada %u ms; plazo del enlace: %u ms; ciclo de T_supervisor: %u ms\n",
            (unsigned)p.latido_ms, (unsigned)p.plazo_enlace_ms, (unsigned)p.periodo_sup_ms);
     if (largo_ssid > 0) {
@@ -1456,16 +1456,22 @@ static int cmd_imu(int argc, char **argv)
     return 0;
 }
 
-void consola_iniciar(void)
+/* La consola se prepara en dos partes. consola_preparar() instala el driver de
+ * la UART0 y registra los comandos antes de crear las tareas: si se instala
+ * mientras otra tarea imprime, se pierde parte del texto (guia 10: la linea
+ * "PID: ganancias ..." del arranque salia cortada). consola_iniciar() arranca
+ * la tarea de la consola al final. */
+static esp_console_repl_t *s_repl = NULL;
+
+void consola_preparar(void)
 {
-    esp_console_repl_t *repl = NULL;
     esp_console_repl_config_t cfg = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
     cfg.prompt = "v3>";
     cfg.max_cmdline_length = 128;
     cfg.task_stack_size = 6144;
     cfg.task_core_id = 0; /* el Core 1 queda para el tiempo real */
     esp_console_dev_uart_config_t uart = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_console_new_repl_uart(&uart, &cfg, &repl));
+    ESP_ERROR_CHECK(esp_console_new_repl_uart(&uart, &cfg, &s_repl));
 
     const esp_console_cmd_t comandos[] = {
         {.command = "estado", .help = "Resumen: modo, guardas, WiFi, activaciones, pin de medida y carga", .func = cmd_estado},
@@ -1496,13 +1502,17 @@ void consola_iniciar(void)
          .func = cmd_pid},
         {.command = "volcar", .help = "Respuesta del ultimo escalon en CSV: volcar [paso_ms]", .func = cmd_volcar},
         {.command = "autotune",
-         .help = "Autotuning con el servidor de la PC: autotune [datos] <IP de la PC> [escala]; sin nada, el estado",
+         .help = "Autotuning con el servidor de la PC: autotune [datos] <IP de la PC> [escala] [limite]; sin nada, el estado",
          .func = cmd_autotune},
     };
     for (size_t i = 0; i < sizeof(comandos) / sizeof(comandos[0]); i++) {
         ESP_ERROR_CHECK(esp_console_cmd_register(&comandos[i]));
     }
     esp_console_register_help_command();
+}
+
+void consola_iniciar(void)
+{
     carga_marcar();
-    ESP_ERROR_CHECK(esp_console_start_repl(repl));
+    ESP_ERROR_CHECK(esp_console_start_repl(s_repl));
 }
