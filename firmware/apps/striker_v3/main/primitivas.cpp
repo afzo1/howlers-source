@@ -21,6 +21,7 @@ QueueHandle_t mb_range;
 QueueHandle_t mb_ctrl_cmd;
 QueueHandle_t mb_gains;
 QueueHandle_t mb_nav_status;
+QueueHandle_t mb_ruta;
 QueueHandle_t mb_imu_cal;
 QueueHandle_t mb_motor_test;
 QueueHandle_t q_route;
@@ -50,6 +51,7 @@ Cola<striker::RangeSample, 1> s_mb_range;
 Cola<orden_ctrl_t, 1> s_mb_ctrl_cmd;
 Cola<striker::WheelGains, 1> s_mb_gains;
 Cola<estado_nav_t, 1> s_mb_nav_status;
+Cola<striker::RouteSpec, 1> s_mb_ruta;
 Cola<cal_imu_t, 1> s_mb_imu_cal;
 Cola<orden_motor_t, 1> s_mb_motor_test;  // P4a y P5a: pruebas de motor (no estaba en la tabla 3.4)
 Cola<striker::RouteSpec, 1> s_q_route;
@@ -97,6 +99,7 @@ extern "C" void primitivas_crear(void)
     mb_ctrl_cmd = s_mb_ctrl_cmd.crear();
     mb_gains = s_mb_gains.crear();
     mb_nav_status = s_mb_nav_status.crear();
+    mb_ruta = s_mb_ruta.crear();
     mb_imu_cal = s_mb_imu_cal.crear();
     mb_motor_test = s_mb_motor_test.crear();
     q_route = s_q_route.crear();
@@ -112,7 +115,7 @@ extern "C" void primitivas_crear(void)
 
 extern "C" bool primitivas_listas(void)
 {
-    return mb_wheel_sp && mb_wheel_state && mb_imu && mb_range && mb_ctrl_cmd && mb_gains && mb_nav_status &&
+    return mb_wheel_sp && mb_wheel_state && mb_imu && mb_range && mb_ctrl_cmd && mb_gains && mb_nav_status && mb_ruta &&
            mb_imu_cal && mb_motor_test && q_route && q_cmd && q_storage && sb_autotune && mbuf_telemetry &&
            eg_mode && eg_system && mx_params;
 }
@@ -122,13 +125,14 @@ extern "C" void primitivas_imprimir(void)
     std::printf("Primitivas de FreeRTOS (tabla 3.4 del informe, mas mb_motor_test de P4a).\n");
     std::printf("'en uso' = ya tiene escritor y lector.\n");
     std::printf("  %-15s %-9s %-26s %-12s %s\n", "nombre", "tipo", "de -> a", "ocupacion", "uso");
-    imprimirBuzon("mb_wheel_sp", mb_wheel_sp, "T_nav -> T_ctrl", "llega con P5a");
+    imprimirBuzon("mb_wheel_sp", mb_wheel_sp, "T_nav -> T_ctrl", "P6b: consignas de Teleop y Ruta");
     imprimirBuzon("mb_wheel_state", mb_wheel_state, "T_ctrl -> T_nav", "escribe T_ctrl (P4b); T_nav lee en P6b");
     imprimirBuzon("mb_imu", mb_imu, "T_imu -> T_nav", "escribe T_imu (P4c); T_nav lee en P6b");
     imprimirBuzon("mb_range", mb_range, "T_range -> T_nav", "sin uso: Striker 1 no tiene sensor de distancia");
     imprimirBuzon("mb_ctrl_cmd", mb_ctrl_cmd, "T_supervisor -> T_nav", "en uso (modo y falla)");
     imprimirBuzon("mb_gains", mb_gains, "T_supervisor -> T_ctrl", "en uso (ganancias del PID, P5a)");
-    imprimirBuzon("mb_nav_status", mb_nav_status, "T_nav -> T_supervisor", "llega con P6b");
+    imprimirBuzon("mb_nav_status", mb_nav_status, "T_nav -> T_supervisor", "P6b");
+    imprimirBuzon("mb_ruta", mb_ruta, "T_supervisor -> T_nav", "P6b: ruta pedida");
     imprimirBuzon("mb_imu_cal", mb_imu_cal, "T_imu -> T_supervisor", "solo Striker 2 (BNO055)");
     imprimirBuzon("mb_motor_test", mb_motor_test, "T_supervisor -> T_ctrl", "en uso (prueba de motores, P4a)");
     imprimirCola("q_route", q_route, decltype(s_q_route)::kLargo, "T_supervisor -> T_nav", "llega con P6c");

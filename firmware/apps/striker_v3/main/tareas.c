@@ -32,6 +32,7 @@
 #include "autotune.h"
 #include "encoders.h"
 #include "imu.h"
+#include "nav.h"
 #include "mensajes.h"
 #include "motores.h"
 #include "primitivas.h"
@@ -263,34 +264,6 @@ static void tarea_ctrl(void *arg)
     lazo_ctrl();
 }
 
-/* Trabajo de T_nav por ahora: armar las tramas de telemetria (cada 20 ms, o
- * en el siguiente ciclo si cambio el modo) con el modo de mb_ctrl_cmd. La
- * pose va en cero hasta que llegue el estimador (P6b). */
-static void trabajo_nav(void)
-{
-    static uint32_t ciclo;
-    static uint32_t seq_enviado;
-    static bool hay_enviado;
-    orden_ctrl_t o;
-    if (xQueuePeek(mb_ctrl_cmd, &o, 0) != pdTRUE) {
-        return; /* T_supervisor todavia no publico nada */
-    }
-    ciclo++;
-    bool cambio = !hay_enviado || o.seq != seq_enviado;
-    if (cambio || (ciclo % 2u) == 0) {
-        trama_tel_t tr = {
-            .t_us = esp_timer_get_time(),
-            .modo = o.modo,
-            .falla = o.falla,
-        };
-        if (xMessageBufferSend(mbuf_telemetry, &tr, sizeof(tr), 0) != sizeof(tr)) {
-            g_tel_sin_espacio++;
-        }
-        seq_enviado = o.seq;
-        hay_enviado = true;
-    }
-}
-
 static void tarea_periodica(void *arg)
 {
     tarea_info_t *t = (tarea_info_t *)arg;
@@ -306,7 +279,7 @@ static void tarea_periodica(void *arg)
         int64_t liberacion = s_origen_us + (int64_t)ultimo * portTICK_PERIOD_MS * 1000;
         uint32_t c0 = esp_cpu_get_cycle_count();
         if (t == &s_tareas[T_NAV]) {
-            trabajo_nav();
+            nav_ciclo(liberacion); /* P6b: estimador, teleop, rutas y telemetria */
         } else if (t == &s_tareas[T_IMU]) {
             imu_ciclo(liberacion); /* lee lo que llego de la TM151, sin esperar */
         }

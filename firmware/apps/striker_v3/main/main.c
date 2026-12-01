@@ -22,6 +22,7 @@
 #include "encoders.h"
 #include "imu.h"
 #include "motores.h"
+#include "nav.h"
 #include "tareas.h"
 
 /* NVS por defecto: la usa el WiFi para su calibracion de radio. Si la
@@ -58,6 +59,7 @@ void app_main(void)
     /* UART de la IMU, tambien desde el Core 0: su interrupcion no retrasa la
      * activacion de T_ctrl en el Core 1. T_supervisor informa el resultado. */
     imu_iniciar();
+    nav_iniciar(); /* P6b: geometria, limites y registro de rutas en la PSRAM */
     tareas_crear();
     printf("Escriba 'help' para ver los comandos.\n");
     consola_iniciar();

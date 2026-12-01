@@ -43,7 +43,22 @@ typedef enum {
                            pedir ganancias, para data_logger_server.py) */
     CMD_AUTOTUNE_EVENTO, /* de T_autotune (P5b): arg = at_evento_t, seq = sesion,
                             valor = codigo del error */
+    CMD_VEL,            /* consola (P6b): teleoperacion por un tiempo; f = vx, vy
+                           (m/s) y w (rad/s) del cuerpo, duracion_ms y valor =
+                           limite de potencia en % */
+    CMD_RUTA,           /* consola (P6b): una ruta; arg = ruta_t, f[0] = largo o
+                           radio (m), f[1] = rumbo (rad) de la recta o vueltas,
+                           f[2] = velocidad (m/s), valor = limite en % */
 } tipo_cmd_t;
+
+/* Rutas que se piden por consola (P6b). */
+typedef enum {
+    RUTA_RECTA = 1,
+    RUTA_CIRCULO_ANTIHORARIO,
+    RUTA_CIRCULO_HORARIO,
+    RUTA_OCHO,
+    RUTA_CUADRADO, /* por puntos: lado f[0] a la velocidad f[2], hacia la izquierda */
+} ruta_t;
 
 /* Simulaciones. "sensores" solo sin robot (segunda placa, como en P3b): con
  * robot, encoders (P4b) e IMU (P4c) son reales. "imu muda" hace que T_imu no
@@ -91,8 +106,8 @@ typedef enum {
 /* Buzones y buffers                                                       */
 /* ---------------------------------------------------------------------- */
 
-/* mb_ctrl_cmd: T_supervisor -> T_nav. Modo, falla y (desde P5/P6) la
- * velocidad de teleoperacion. 32 B. */
+/* mb_ctrl_cmd: T_supervisor -> T_nav. Modo, falla y (desde P6b) la
+ * velocidad de teleoperacion, que vale vigencia_ms desde t_us. 32 B. */
 typedef struct {
     uint8_t modo;  /* modo_t */
     uint8_t falla; /* falla_t */
@@ -102,7 +117,7 @@ typedef struct {
     float vx_m_s;
     float vy_m_s;
     float w_rad_s;
-    uint32_t reservado2;
+    uint32_t vigencia_ms; /* 0: sin velocidad */
 } orden_ctrl_t;
 
 /* mb_motor_test: T_supervisor -> T_ctrl (P4a, no estaba en la tabla 3.4).
@@ -116,6 +131,9 @@ typedef enum {
     ORDEN_AUTOTUNE,     /* P5b: trayectoria de excitacion del banco en las tres
                            ruedas con sus PID; consigna_rad_s = escala (0,1..1)
                            y la salida entre -limite_pct y +limite_pct */
+    ORDEN_NAV,          /* P6b (Teleop y Ruta): las tres ruedas con sus PID hacia
+                           las consignas de T_nav (mb_wheel_sp); salida entre
+                           -limite_pct y +limite_pct */
 } tipo_orden_t;
 
 typedef struct {
@@ -158,9 +176,9 @@ typedef struct {
 typedef struct {
     float pose[3];
     float error_m;
-    uint8_t fin_ruta;
-    uint8_t estimador_sano;
-    uint16_t reservado;
+    uint8_t fin_ruta;       /* nav_fin_t de la ultima ruta (nav.h) */
+    uint8_t estimador_sano; /* EKF sano, geometria valida y encoders al dia */
+    uint16_t ruta_seq;      /* sube cada vez que T_nav empieza (o no puede empezar) una ruta */
     int64_t t_us;
 } estado_nav_t;
 

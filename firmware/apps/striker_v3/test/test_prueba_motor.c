@@ -273,6 +273,37 @@ int main(void)
         }
     }
 
+    /* P6b: orden de Teleop y Ruta. Solo pide un limite valido; dura lo pedido
+     * y se descarta desarmada; un limite malo nunca mueve nada. */
+    {
+        prueba_motor_t p = {0};
+        uint32_t t = 7000;
+        float pct[3];
+        orden_motor_t n = orden_vel(90, 0, 0.0f, 2300, 40.0f);
+        n.tipo = ORDEN_NAV;
+        REVISAR(prueba_motor_paso(&p, &n, true, t++, pct) && p.recien && p.tipo == ORDEN_NAV && p.limite_pct == 40.0f &&
+                pct[0] == 0.0f && pct[1] == 0.0f && pct[2] == 0.0f);
+        uint32_t activas = 1;
+        for (int i = 0; i < 5000; i++) {
+            if (prueba_motor_paso(&p, &n, true, t++, pct)) {
+                activas++;
+            }
+        }
+        REVISAR(activas == 2300 && p.fin_seq == 90 && p.fin_motivo == PM_FIN_TIEMPO);
+        n.seq = 91;
+        REVISAR(!prueba_motor_paso(&p, &n, false, t++, pct) && p.fin_motivo == PM_FIN_DESCARTADA);
+        float malos[] = {0.0f, -5.0f, 120.0f, NAN};
+        for (unsigned k = 0; k < sizeof(malos) / sizeof(malos[0]); k++) {
+            orden_motor_t m = orden_vel(92 + k, 0, 0.0f, 2000, malos[k]);
+            m.tipo = ORDEN_NAV;
+            REVISAR(!prueba_motor_paso(&p, &m, true, t++, pct));
+        }
+        n.seq = 100;
+        REVISAR(prueba_motor_paso(&p, &n, true, t++, pct));
+        prueba_motor_terminar(&p, PM_FIN_SIN_CONSIGNA);
+        REVISAR(!prueba_motor_paso(&p, &n, true, t++, pct) && p.fin_seq == 100 && p.fin_motivo == PM_FIN_SIN_CONSIGNA);
+    }
+
     if (g_fallas == 0) {
         printf("test_prueba_motor: todo bien\n");
     }

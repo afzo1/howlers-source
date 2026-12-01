@@ -48,6 +48,7 @@
 #include "imu.h"
 #include "medicion.h"
 #include "motores.h"
+#include "nav.h"
 #include "primitivas.h"
 #include "red.h"
 #include "supervisor.h"
@@ -108,6 +109,10 @@ static uint32_t s_medida_seq;       /* orden cuya medida falta escribir (0 = nin
 static int64_t s_medida_hasta_us;
 static bool s_prueba_escalon;       /* la orden activa es un escalon de velocidad (P5a) */
 static bool s_prueba_autotune;      /* la orden activa es una pasada del autotuning (P5b) */
+static bool s_prueba_nav;           /* la orden activa es de Teleop o Ruta (P6b) */
+static bool s_ruta_activa;          /* se espera el fin de una ruta de T_nav (P6b) */
+static uint16_t s_ruta_seq;         /* ruta_seq de T_nav al pedirla */
+static int64_t s_ruta_t0_us;
 static uint32_t s_escalon_seq;      /* escalon cuyas metricas faltan escribir (0 = ninguno) */
 static int64_t s_escalon_hasta_us;
 
@@ -245,13 +250,23 @@ static bool falla_resuelta(void)
     }
 }
 
+/* P6b: estimador sano en T_nav, con geometria y encoders, hace menos de 100 ms. */
+static bool estimador_listo(int64_t ahora)
+{
+    estado_nav_t ns;
+    if (xQueuePeek(mb_nav_status, &ns, 0) != pdTRUE) {
+        return false;
+    }
+    return ns.estimador_sano && ahora - ns.t_us < 100000;
+}
+
 static guardas_t guardas(int64_t ahora)
 {
     guardas_t g = {
         .bateria_ok = true,              /* E2: no hay medicion de bateria (D18) */
         .sensores_ok = sensores_listos(),
         .enlace_ok = latido_vigente(ahora),
-        .estimador_listo = s_sim_estimador,
+        .estimador_listo = s_sim_estimador || estimador_listo(ahora),
         .falla_resuelta = falla_resuelta(),
     };
     return g;
@@ -398,12 +413,15 @@ static void ganancias_iniciales(void)
 static void cerrar_prueba(int64_t ahora, const char *texto)
 {
     uint32_t fin = motores_fin();
-    const char *que = s_prueba_autotune ? "autotune: pasada" : (s_prueba_escalon ? "escalon rueda" : "motor");
+    const char *que = s_prueba_nav ? (s_modo == MODO_RUTA ? "ruta: orden" : "teleop: orden")
+                      : s_prueba_autotune ? "autotune: pasada" : (s_prueba_escalon ? "escalon rueda" : "motor");
     const bool era_autotune = s_prueba_autotune;
+    const bool era_nav = s_prueba_nav;
+    s_prueba_nav = false;
     uint8_t motivo_fin = PM_FIN_DESARMADO; /* si T_ctrl no la termino, la corto la salida del modo */
     s_prueba_activa = false;
     s_prueba_autotune = false;
-    if (!era_autotune && encoders_hay() && encoders_inicio_ok()) {
+    if (!era_autotune && !era_nav && encoders_hay() && encoders_inicio_ok()) {
         s_medida_seq = s_prueba_seq; /* T_ctrl la mide; se escribe al estar lista */
         s_medida_hasta_us = ahora + PLAZO_MEDIDA_US;
     }
@@ -623,6 +641,215 @@ static void probar_motor(const comando_t *c, int64_t ahora)
             (unsigned)acelerador, (unsigned)sentido);
 }
 
+/* ---------------------------------------------------------------------- */
+/* Teleop y Ruta por consola (P6b)                                         */
+/* ---------------------------------------------------------------------- */
+
+#define VEL_MIN_MS 100
+#define VEL_MAX_MS 10000
+#define VEL_FRENADO_MS 300   /* tras la velocidad, consigna cero para frenar */
+#define RUTA_MARGEN_MS 2000  /* T_nav la termina 0,5 s despues de su duracion */
+
+static uint32_t s_nav_ordenes;
+
+static uint32_t escribir_orden_nav(uint32_t duracion_ms, int limite)
+{
+    orden_motor_t o = {
+        .seq = ++s_seq_buzon_motor,
+        .duracion_ms = duracion_ms,
+        .tipo = ORDEN_NAV,
+        .limite_pct = (float)limite, /* T_ctrl lo recorta al techo de menuconfig */
+    };
+    xQueueOverwrite(mb_motor_test, &o);
+    return o.seq;
+}
+
+/* La velocidad de Teleop para T_nav: vale vigencia_ms desde ahora. */
+static void publicar_vel(float vx, float vy, float w, uint32_t vigencia_ms, int64_t ahora)
+{
+    orden_ctrl_t o = {
+        .modo = (uint8_t)s_modo,
+        .falla = (uint8_t)s_falla,
+        .seq = ++s_seq_orden,
+        .t_us = ahora,
+        .vx_m_s = vx,
+        .vy_m_s = vy,
+        .w_rad_s = w,
+        .vigencia_ms = vigencia_ms,
+    };
+    xQueueOverwrite(mb_ctrl_cmd, &o);
+}
+
+static void seguir_orden_nav(uint32_t seq, uint32_t duracion_ms, int64_t ahora)
+{
+    s_prueba_activa = true;
+    s_prueba_nav = true;
+    s_prueba_escalon = false;
+    s_prueba_autotune = false;
+    s_prueba_seq = seq;
+    s_prueba_motor = (int)(++s_nav_ordenes);
+    s_prueba_fin_us = ahora + (int64_t)duracion_ms * 1000;
+}
+
+/* Revisiones comunes de 'vel' y 'ruta'. */
+static const char *motivo_nav(const comando_t *c, int lim)
+{
+    if (c->origen != ORIGEN_CONSOLA) {
+        return "solo desde la consola";
+    }
+    if (!motores_hay_robot()) {
+        return "sin robot: elija Striker 1 en menuconfig";
+    }
+    if (!motores_listos()) {
+        return "los ESC no se configuraron (ver el arranque)";
+    }
+    if (s_prueba_activa && !s_prueba_nav) {
+        return "hay otra orden en curso";
+    }
+    if (lim < 10 || lim > motores_limite_autotune_pct()) {
+        return "limite de potencia fuera de rango (10 al techo de menuconfig)";
+    }
+    return NULL;
+}
+
+static void pedir_vel(const comando_t *c, int64_t ahora)
+{
+    const float vx = c->f[0];
+    const float vy = c->f[1];
+    const float w = c->f[2];
+    const uint32_t ms = c->duracion_ms;
+    const int lim = c->valor;
+    float r, l, vmax, wmax;
+    bool geo_ok;
+    nav_geometria(&r, &l, &geo_ok);
+    nav_limites(&vmax, &wmax);
+    const float v = sqrtf(vx * vx + vy * vy);
+    const char *motivo = motivo_nav(c, lim);
+    if (motivo == NULL) {
+        if (s_modo != MODO_IDLE && s_modo != MODO_TELEOP) {
+            motivo = "solo desde idle o teleop";
+        } else if (!geo_ok) {
+            motivo = "geometria sin medir: use 'geometria <r_cm> <L_cm>'";
+        } else if (!(v <= vmax) || !(fabsf(w) <= wmax)) {
+            motivo = "velocidad fuera de rango";
+        } else if (ms < VEL_MIN_MS || ms > VEL_MAX_MS) {
+            motivo = "duracion fuera de rango (100 a 10000 ms)";
+        }
+    }
+    if (motivo == NULL && s_modo != MODO_TELEOP) {
+        guardas_t g = guardas(ahora);
+        const char *m = modos_motivo(s_modo, EV_CMD_TELEOP, &g);
+        if (aplicar(EV_CMD_TELEOP, FALLA_NINGUNA, ahora) != MODO_TELEOP) {
+            motivo = m ? m : "no permitido";
+        }
+    }
+    if (motivo != NULL) {
+        sup_log(ahora, "consola pide vel: rechazado (%s); sigue en %s", motivo, modos_nombre(s_modo));
+        return;
+    }
+    publicar_vel(vx, vy, w, ms, ahora);
+    const uint32_t dur = ms + VEL_FRENADO_MS;
+    seguir_orden_nav(escribir_orden_nav(dur, lim), dur, ahora);
+    sup_log(ahora, "consola: teleop %lu: vx %+.2f m/s, vy %+.2f m/s, w %+.2f rad/s durante %lu ms (salida hasta %d %%); "
+                   "luego idle",
+            (unsigned long)s_nav_ordenes, (double)vx, (double)vy, (double)w, (unsigned long)ms, lim);
+}
+
+static const char *nombre_ruta(int t)
+{
+    switch (t) {
+    case RUTA_RECTA:
+        return "recta";
+    case RUTA_CIRCULO_ANTIHORARIO:
+        return "circulo antihorario";
+    case RUTA_CIRCULO_HORARIO:
+        return "circulo horario";
+    case RUTA_OCHO:
+        return "ocho";
+    case RUTA_CUADRADO:
+        return "cuadrado";
+    default:
+        return "?";
+    }
+}
+
+static void pedir_ruta(const comando_t *c, int64_t ahora)
+{
+    const int lim = c->valor;
+    char err[160] = "";
+    float dur = 0.0f;
+    const char *motivo = motivo_nav(c, lim);
+    if (motivo == NULL && s_modo != MODO_IDLE) {
+        motivo = "solo desde idle";
+    }
+    if (motivo == NULL && !nav_preparar_ruta((ruta_t)c->arg, c->f[0], c->f[1], c->f[2], &dur, err, sizeof(err))) {
+        motivo = err;
+    }
+    if (motivo == NULL) {
+        estado_nav_t ns = {0};
+        xQueuePeek(mb_nav_status, &ns, 0);
+        guardas_t g = guardas(ahora);
+        const char *m = modos_motivo(s_modo, EV_CMD_RUTA, &g);
+        if (aplicar(EV_CMD_RUTA, FALLA_NINGUNA, ahora) != MODO_RUTA) {
+            xQueueReset(mb_ruta); /* que no la tome una entrada posterior */
+            motivo = m ? m : "no permitido";
+        } else {
+            s_ruta_activa = true;
+            s_ruta_seq = ns.ruta_seq;
+            s_ruta_t0_us = ahora;
+        }
+    }
+    if (motivo != NULL) {
+        sup_log(ahora, "consola pide ruta %s: rechazado (%s); sigue en %s", nombre_ruta(c->arg), motivo,
+                modos_nombre(s_modo));
+        return;
+    }
+    const uint32_t ms = (uint32_t)(dur * 1000.0f) + RUTA_MARGEN_MS;
+    seguir_orden_nav(escribir_orden_nav(ms, lim), ms, ahora);
+    sup_log(ahora, "consola: ruta %s de %.1f s a %.2f m/s (salida hasta %d %%); la pose empieza en (0, 0, 0)",
+            nombre_ruta(c->arg), (double)dur, (double)c->f[2], lim);
+}
+
+/* Fin de la ruta que avisa T_nav (o que no la empezo): resultado y a Idle. */
+static void revisar_ruta(int64_t ahora)
+{
+    if (!s_ruta_activa) {
+        return;
+    }
+    if (s_modo != MODO_RUTA) {
+        s_ruta_activa = false; /* la corto parar, el enlace o una falla (ya quedo escrito) */
+        return;
+    }
+    estado_nav_t ns;
+    if (xQueuePeek(mb_nav_status, &ns, 0) != pdTRUE) {
+        return;
+    }
+    if (ns.ruta_seq == s_ruta_seq) {
+        if (ahora - s_ruta_t0_us > 300000) {
+            s_ruta_activa = false;
+            modo_t despues = aplicar(EV_CMD_PARAR, FALLA_NINGUNA, ahora);
+            sup_log(ahora, "ruta: T_nav no la empezo en 300 ms; ruta -> %s", modos_nombre(despues));
+        }
+        return;
+    }
+    if (ns.fin_ruta == NAV_FIN_NINGUNO) {
+        return;
+    }
+    s_ruta_activa = false;
+    nav_info_t i;
+    nav_info(&i);
+    static const char *const FIN[] = {"", "terminada", "abortada: error de mas de 30 cm o 30 grados por 0,5 s",
+                                      "abortada: el estimador dejo de estar sano", "no habia ruta preparada"};
+    const char *que = (ns.fin_ruta < sizeof(FIN) / sizeof(FIN[0])) ? FIN[ns.fin_ruta] : "?";
+    sup_log(ahora,
+            "ruta %s; estimado frente a referencia: RMS ex %.1f cm, ey %.1f cm, eth %.1f grados; max %.1f cm y "
+            "%.1f grados; %lu ciclos con una rueda en su maximo",
+            que, (double)(100.0f * i.rms_ex), (double)(100.0f * i.rms_ey), (double)(57.29578f * i.rms_eth),
+            (double)(100.0f * i.max_pos), (double)(57.29578f * i.max_th), (unsigned long)i.limitadas);
+    modo_t despues = aplicar(EV_CMD_PARAR, FALLA_NINGUNA, ahora);
+    sup_log(ahora, "ruta -> %s; 'volcar_ruta' da el registro", modos_nombre(despues));
+}
+
 /* Escalon de velocidad de una rueda con su PID (solo consola, solo en
  * Calibracion). Mismos limites que 'motor': la salida del PID no pasa del
  * limite de potencia y la orden no pasa del limite de duracion. */
@@ -793,13 +1020,21 @@ static void revisar_prueba(int64_t ahora)
     }
     uint32_t fin = motores_fin();
     if (fin != s_fin_visto && (fin >> 8) == (s_prueba_seq & 0xFFFFFFu)) {
+        const bool era_nav = s_prueba_nav;
         cerrar_prueba(ahora, NULL);
+        if (era_nav && (s_modo == MODO_TELEOP || s_modo == MODO_RUTA)) {
+            modo_t antes = s_modo;
+            s_ruta_activa = false;
+            modo_t despues = aplicar(EV_CMD_PARAR, FALLA_NINGUNA, ahora);
+            sup_log(ahora, "%s -> %s", modos_nombre(antes), modos_nombre(despues));
+        }
         return;
     }
     if (ahora > s_prueba_fin_us + MARGEN_PRUEBA_US) {
         s_prueba_activa = false;
         s_prueba_escalon = false;
         s_prueba_autotune = false;
+        s_prueba_nav = false;
         if (modos_armado(s_modo)) {
             motores_desarmar();
             modo_t antes = s_modo;
@@ -1180,6 +1415,12 @@ static void procesar(const comando_t *c, int64_t ahora)
             evento_autotune(c, ahora);
         }
         break;
+    case CMD_VEL:
+        pedir_vel(c, ahora);
+        break;
+    case CMD_RUTA:
+        pedir_ruta(c, ahora);
+        break;
     }
 }
 
@@ -1440,6 +1681,7 @@ void tarea_supervisor(void *arg)
         revisar_enlace(esp_timer_get_time());
         revisar_imu(esp_timer_get_time());
         revisar_prueba(esp_timer_get_time());
+        revisar_ruta(esp_timer_get_time());
         revisar_medida(esp_timer_get_time());
         revisar_escalon(esp_timer_get_time());
         revisar_guardado(esp_timer_get_time());

@@ -37,6 +37,7 @@ typedef enum {
     PM_FIN_DESCARTADA,  /* llego con los motores desarmados: no se aplico */
     PM_FIN_CORTADA,     /* T_ctrl paro los motores (activaciones perdidas o ULP perdido) */
     PM_FIN_ATASCO,      /* P5a: la rueda no siguio la consigna con la salida al limite */
+    PM_FIN_SIN_CONSIGNA, /* P6b: T_nav dejo de enviar consignas de rueda */
     PM_FIN_N
 } pm_fin_t;
 

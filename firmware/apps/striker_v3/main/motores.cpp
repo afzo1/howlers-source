@@ -29,6 +29,7 @@
 #include "encoders.h"
 #include "esc_motors.hpp"
 #include "esp_attr.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "sdkconfig.h"
@@ -71,6 +72,10 @@ constexpr striker::StallDetector::Config kAtascoEscalon{kAtascoMs, kAtascoGracia
                                                         kAtascoFraccion, 0.1f};
 constexpr striker::StallDetector::Config kAtascoAutotune{kAtascoAutotuneMs, kAtascoGraciaMs, kAtascoFraccionSalida,
                                                          kAtascoFraccion, kAtascoConsignaMin};
+// Navegación (P6b): consignas de T_nav con más de 30 ms → cero (E1, fallas);
+// 200 ms seguidos sin consignas → fin de la orden. Atasco como en el autotuning.
+constexpr std::int64_t kNavVencidaUs = 30000;
+constexpr std::uint32_t kNavSinConsignaMs = 200;
 
 striker::PidExt s_pid[3];
 float s_medida[3];                // velocidad que ve el PID (rad/s)
@@ -82,6 +87,8 @@ striker::ExcitationTrajectory s_tray;
 float s_e1[3];  // e(k-1) y e(k-2) de cada rueda, en cero al empezar cada pasada
 float s_e2[3];
 striker::StallDetector s_at_atasco[3];
+std::uint32_t s_nav_sin_consigna;  // ms seguidos con la consigna vencida (solo T_ctrl)
+std::uint32_t s_nav_vencidas;      // ms con la consigna vencida en la orden
 volatile std::uint32_t s_at_muestras = 0;
 volatile std::uint32_t s_at_perdidas = 0;
 
@@ -284,6 +291,55 @@ void IRAM_ATTR pasoAutotune(std::uint32_t ahora_ms, float pct[3])
     }
 }
 
+// Teleop y Ruta (P6b): el PID de cada rueda hacia la consigna de T_nav.
+void IRAM_ATTR pasoNav(float pct[3])
+{
+    float lim = s_prueba.limite_pct;
+    lim = (lim < kLimiteAutotune) ? lim : kLimiteAutotune;
+    if (s_prueba.recien) {
+        striker::WheelGains g;
+        if (xQueuePeek(mb_gains, &g, 0) == pdTRUE) {
+            s_ganancias = g;
+        }
+        for (std::size_t i = 0; i < 3; i++) {
+            const bool ok = s_pid[i].setGains(s_ganancias.wheel[i]) == Status::Ok &&
+                            s_pid[i].configure(kPeriodoS, -lim, lim) == Status::Ok;
+            if (!ok) {
+                prueba_motor_terminar(&s_prueba, PM_FIN_CORTADA);
+                pct[0] = pct[1] = pct[2] = 0.0f;
+                return;
+            }
+            s_pid[i].reset();
+            s_at_atasco[i].configure(kAtascoAutotune);
+        }
+        s_nav_sin_consigna = 0;
+        s_nav_vencidas = 0;
+    }
+    consigna_ruedas_t sp;
+    const bool fresca = xQueuePeek(mb_wheel_sp, &sp, 0) == pdTRUE && (esp_timer_get_time() - sp.t_us) <= kNavVencidaUs;
+    if (fresca) {
+        s_nav_sin_consigna = 0;
+    } else {
+        s_nav_vencidas = s_nav_vencidas + 1;
+        if (++s_nav_sin_consigna >= kNavSinConsignaMs) {
+            prueba_motor_terminar(&s_prueba, PM_FIN_SIN_CONSIGNA);
+            pct[0] = pct[1] = pct[2] = 0.0f;
+            return;
+        }
+    }
+    for (std::size_t i = 0; i < 3; i++) {
+        const float y = s_medida[i];
+        const float r = fresca ? sp.w_rad_s[i] : 0.0f;
+        const float u = s_pid[i].update(r, y);
+        if (s_at_atasco[i].update(u, lim, r, y)) {
+            prueba_motor_terminar(&s_prueba, PM_FIN_ATASCO);
+            pct[0] = pct[1] = pct[2] = 0.0f;
+            return;
+        }
+        pct[i] = u;
+    }
+}
+
 const char* textoStatus(Status st)
 {
     switch (st) {
@@ -391,6 +447,8 @@ extern "C" void IRAM_ATTR motores_ciclo(std::uint32_t ahora_ms)
         registroCerrarSiTermino();  // se detuvo en este paso
     } else if (activa && s_prueba.tipo == ORDEN_AUTOTUNE) {
         pasoAutotune(ahora_ms, pct);
+    } else if (activa && s_prueba.tipo == ORDEN_NAV) {
+        pasoNav(pct);
     }
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     s_prueba_seq = s_prueba_seq + 1;
@@ -512,6 +570,8 @@ extern "C" const char* motores_texto_fin(std::uint8_t motivo)
         return "detenido por T_ctrl (activaciones perdidas o ULP perdido)";
     case PM_FIN_ATASCO:
         return "detenido: la rueda no seguia la consigna con la salida al limite (frenada o encoder)";
+    case PM_FIN_SIN_CONSIGNA:
+        return "detenido: T_nav dejo de enviar consignas de rueda (200 ms)";
     default:
         return "";
     }

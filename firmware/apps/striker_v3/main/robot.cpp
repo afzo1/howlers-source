@@ -63,10 +63,26 @@ extern const RobotConfig kRobotElegido = {
     // SCL 42, pero el robot no lo tiene (en la Fase 1 nadie respondió en ese
     // bus y el equipo lo confirmó). range_i2c queda sin pines.
     // Sin divisor de tensión: la batería no se mide (se revisa con el multímetro).
-    // Geometría (radio de rueda, radio de la base, ángulos, signos): se mide en
-    // P6b. Los signos quedan en +1: en el robot, cada motor mueve su encoder
-    // con signo + hacia adelante (registro del 2026-11-28).
-    .limits = {.max_duty_pct = static_cast<float>(kTechoEsc)},
+    // Geometría (P6b, D42), con x al frente e y a la izquierda. Del código
+    // viejo, hasta medirla: r = 3,25 cm (bench_pid_autotuning,
+    // main/include/mov_calculation.h:14) y R en −60°, L en +60° y B en 180°, con
+    // signos +1 (main/mov_calculation.c:102-109). El radio de la base no está
+    // en el código: 0 = sin medir, y Teleop y Ruta se niegan hasta fijarlo con
+    // 'geometria'. Cada motor mueve su encoder con signo + hacia adelante
+    // (registro del 2026-11-28); gear_ratio 1 (D30).
+    .geometry = {.wheel_radius_m = 0.0325f,
+                 .base_radius_m = 0.0f,
+                 .wheel_angle_rad = {{-1.04719755f, 1.04719755f, 3.14159265f}},
+                 .gear_ratio = 1.0f,
+                 .motor_sign = {{1, 1, 1}},
+                 .encoder_sign = {{1, 1, 1}}},
+    // Ruedas hasta 12 rad/s (en el piso, a 75 %, no pasaron de 12–15 en la
+    // guía 11); cuerpo hasta 0,5 m/s y 2 rad/s; rutas con 0,5 m/s².
+    .limits = {.max_wheel_rad_s = 12.0f,
+               .max_body_m_s = 0.5f,
+               .max_body_rad_s = 2.0f,
+               .max_accel_m_s2 = 0.5f,
+               .max_duty_pct = static_cast<float>(kTechoEsc)},
 };
 
 // Ganancias del PID de cada rueda del banco de autotuning

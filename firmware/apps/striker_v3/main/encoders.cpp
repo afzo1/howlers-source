@@ -158,6 +158,8 @@ void IRAM_ATTR publicarEstado(const std::uint16_t mv[ENC_N])
         s_pub.angulo_gr[i] = w.angle_rad * (360.0f / kDosPi);
         s_pub.rad_s[i] = w.velocity_rad_s;
         s_pub.vueltas[i] = w.position_rad / kDosPi;
+        s_pub.vueltas_ent[i] = w.turns;
+        s_pub.vuelta_rad[i] = w.turn_rad;
         s_pub.rechazadas[i] = w.rejected;
         s_pub.resincronizadas[i] = w.resyncs;
     }

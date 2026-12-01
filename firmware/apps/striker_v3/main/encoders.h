@@ -83,6 +83,8 @@ typedef struct {
     float angulo_gr[ENC_N];
     float rad_s[ENC_N];
     float vueltas[ENC_N];  /* giro acumulado de la rueda desde el arranque */
+    int32_t vueltas_ent[ENC_N]; /* P6b: el mismo giro sin perder precision: */
+    float vuelta_rad[ENC_N];    /* vueltas enteras mas el giro dentro de la vuelta */
     uint32_t rechazadas[ENC_N];
     uint32_t resincronizadas[ENC_N];
     uint32_t sin_ronda;    /* activaciones de T_ctrl que no vieron una ronda nueva */

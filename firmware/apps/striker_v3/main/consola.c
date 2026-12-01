@@ -33,6 +33,7 @@
 #include "mensajes.h"
 #include "modos.h"
 #include "motores.h"
+#include "nav.h"
 #include "primitivas.h"
 #include "red.h"
 #include "supervisor.h"
@@ -1007,6 +1008,205 @@ static int cmd_escalon(int argc, char **argv)
     return 0; /* T_supervisor escribe si lo acepto o por que no */
 }
 
+/* ---------------------------------------------------------------------- */
+/* Navegacion (P6b)                                                        */
+/* ---------------------------------------------------------------------- */
+
+static bool enviar_o_avisar(const comando_t *c)
+{
+    if (!supervisor_enviar(c)) {
+        printf("La cola de T_supervisor esta llena; intente de nuevo.\n");
+        return false;
+    }
+    return true; /* T_supervisor escribe si lo acepto o por que no */
+}
+
+static int cmd_vel(int argc, char **argv)
+{
+    anotar_comando(argc, argv);
+    float vx = 0.0f, vy = 0.0f, w = 0.0f;
+    int ms = 2000, lim = 30;
+    bool ok = argc >= 4 && argc <= 6 && leer_real(argv[1], &vx) && leer_real(argv[2], &vy) &&
+              leer_real(argv[3], &w) && (argc < 5 || leer_entero(argv[4], &ms)) &&
+              (argc < 6 || leer_entero(argv[5], &lim)) && ms > 0;
+    if (!ok) {
+        printf("Uso: vel <vx m/s> <vy m/s> <w rad/s> [ms] [limite %%]   (por defecto 2000 ms y 30 %%)\n");
+        printf("Ejemplos: vel 0.1 0 0      (al frente)      vel 0 0.1 0 1500   (a la izquierda)\n");
+        printf("          vel 0 0 0.5 3000 (giro antihorario, 1,5 rad)\n");
+        printf("x al frente, y a la izquierda; giro antihorario positivo (como la IMU). Pasa a teleop (pide el\n");
+        printf("latido de la PC, los sensores y la geometria), mueve el robot el tiempo pedido (100 a 10000 ms),\n");
+        printf("frena 300 ms y vuelve a idle. Para detener todo: parar\n");
+        return 1;
+    }
+    comando_t c = {
+        .tipo = (uint8_t)CMD_VEL,
+        .origen = ORIGEN_CONSOLA,
+        .t_us = esp_timer_get_time(),
+        .valor = (int16_t)lim,
+        .duracion_ms = (uint32_t)ms,
+        .f = {vx, vy, w},
+    };
+    return enviar_o_avisar(&c) ? 0 : 1;
+}
+
+static void uso_ruta(void)
+{
+    printf("Uso: ruta recta <largo m> <rumbo grados> <v m/s> [limite %%]\n");
+    printf("     ruta circulo <radio m> <a|h> <vueltas> <v m/s> [limite %%]   (a = antihorario, h = horario)\n");
+    printf("     ruta ocho <radio m> <vueltas> <v m/s> [limite %%]\n");
+    printf("     ruta cuadrado <lado m> <v m/s> [limite %%]\n");
+    printf("Ejemplos: ruta recta 1.5 0 0.3   ruta circulo 0.5 a 1 0.3   ruta ocho 0.4 1 0.25   ruta cuadrado 1 0.25\n");
+    printf("Desde idle. La pose empieza en (0, 0, 0): el robot donde esta, x hacia su frente. Mantiene el rumbo,\n");
+    printf("acelera con 0,5 m/s2 y se detiene al final; se aborta si se aleja mas de 30 cm o 30 grados por 0,5 s.\n");
+    printf("Limite por defecto: 30 %%. Al terminar: el error y 'volcar_ruta'. Para detener todo: parar\n");
+}
+
+static int cmd_ruta(int argc, char **argv)
+{
+    anotar_comando(argc, argv);
+    float a = 0.0f, b = 0.0f, v = 0.0f;
+    int lim = 30, vueltas = 1;
+    int tipo = 0;
+    int resto = 0; /* indice del limite opcional */
+    bool ok = false;
+    if (argc >= 2 && strcmp(argv[1], "recta") == 0) {
+        tipo = RUTA_RECTA;
+        ok = argc >= 5 && leer_real(argv[2], &a) && leer_real(argv[3], &b) && leer_real(argv[4], &v);
+        b *= 0.01745329f; /* grados a rad */
+        resto = 5;
+    } else if (argc >= 2 && strcmp(argv[1], "circulo") == 0) {
+        ok = argc >= 6 && leer_real(argv[2], &a) && (strcmp(argv[3], "a") == 0 || strcmp(argv[3], "h") == 0) &&
+             leer_entero(argv[4], &vueltas) && leer_real(argv[5], &v);
+        tipo = (ok && strcmp(argv[3], "h") == 0) ? RUTA_CIRCULO_HORARIO : RUTA_CIRCULO_ANTIHORARIO;
+        b = (float)vueltas;
+        resto = 6;
+    } else if (argc >= 2 && strcmp(argv[1], "ocho") == 0) {
+        tipo = RUTA_OCHO;
+        ok = argc >= 5 && leer_real(argv[2], &a) && leer_entero(argv[3], &vueltas) && leer_real(argv[4], &v);
+        b = (float)vueltas;
+        resto = 5;
+    } else if (argc >= 2 && strcmp(argv[1], "cuadrado") == 0) {
+        tipo = RUTA_CUADRADO;
+        ok = argc >= 4 && leer_real(argv[2], &a) && leer_real(argv[3], &v);
+        resto = 4;
+    }
+    ok = ok && (argc == resto || (argc == resto + 1 && leer_entero(argv[resto], &lim)));
+    if (!ok) {
+        uso_ruta();
+        return 1;
+    }
+    comando_t c = {
+        .tipo = (uint8_t)CMD_RUTA,
+        .origen = ORIGEN_CONSOLA,
+        .arg = (uint8_t)tipo,
+        .t_us = esp_timer_get_time(),
+        .valor = (int16_t)lim,
+        .f = {a, b, v},
+    };
+    return enviar_o_avisar(&c) ? 0 : 1;
+}
+
+static const char *texto_fin_nav(uint8_t f)
+{
+    switch (f) {
+    case NAV_FIN_TERMINADA:
+        return "terminada";
+    case NAV_FIN_ERROR:
+        return "abortada por el error";
+    case NAV_FIN_ESTIMADOR:
+        return "abortada: estimador";
+    case NAV_FIN_SIN_RUTA:
+        return "sin ruta preparada";
+    default:
+        return "ninguna o cortada";
+    }
+}
+
+static int cmd_nav(int argc, char **argv)
+{
+    anotar_comando(argc, argv);
+    if (argc == 2 && strcmp(argv[1], "cero") == 0) {
+        nav_reiniciar_pose();
+        printf("Pose, odometria y rumbo de la IMU en cero desde el siguiente ciclo de T_nav.\n");
+        return 0;
+    }
+    if (argc != 1) {
+        printf("Uso: nav [cero]   (estado del estimador y de la ultima ruta; 'cero' pone la pose en (0, 0, 0))\n");
+        return 1;
+    }
+    float r, l;
+    bool geo_ok;
+    nav_geometria(&r, &l, &geo_ok);
+    nav_info_t i;
+    nav_info(&i);
+    const float g = 57.29578f;
+    printf("Geometria: r = %.2f cm, L = %.2f cm (%s)\n", (double)(100.0f * r), (double)(100.0f * l),
+           geo_ok ? "valida" : "SIN MEDIR: geometria <r_cm> <L_cm>");
+    if (!i.hay) {
+        printf("T_nav todavia no corrio.\n");
+        return 0;
+    }
+    printf("Sensores: encoders %s, IMU %s; estimador %s (%lu rechazos del rumbo, %lu nuevas referencias)\n",
+           i.odo_ok ? "bien" : "NO", i.imu_ok ? "bien" : "NO", i.sano ? "sano" : "NO listo",
+           (unsigned long)i.rechazos_imu, (unsigned long)i.reanclajes);
+    printf("Pose (EKF): x %+.3f m, y %+.3f m, th %+.1f grados (desv. %.3f m, %.2f grados)\n", (double)i.x,
+           (double)i.y, (double)(g * i.th), (double)i.std_pos, (double)(g * i.std_th));
+    printf("Velocidad: vx %+.3f m/s, vy %+.3f m/s, w %+.3f rad/s\n", (double)i.vx, (double)i.vy, (double)i.w);
+    printf("Desde 'nav cero' o la ultima ruta: solo ruedas x %+.3f m, y %+.3f m, th %+.1f grados; IMU %+.1f grados\n",
+           (double)i.x_odo, (double)i.y_odo, (double)(g * i.th_odo), (double)(g * i.th_imu));
+    printf("  giro de las ruedas R %+.2f, L %+.2f, B %+.2f rad (%+.1f, %+.1f, %+.1f cm de recorrido)\n",
+           (double)i.giro_rad[0], (double)i.giro_rad[1], (double)i.giro_rad[2], (double)(100.0f * r * i.giro_rad[0]),
+           (double)(100.0f * r * i.giro_rad[1]), (double)(100.0f * r * i.giro_rad[2]));
+    if (i.en_ruta) {
+        printf("Ruta en curso: %.1f de %.1f s; referencia x %+.3f y %+.3f th %+.1f; error ex %+.1f cm, ey %+.1f cm, "
+               "eth %+.1f grados\n",
+               (double)i.t_s, (double)i.dur_s, (double)i.xr, (double)i.yr, (double)(g * i.thr),
+               (double)(100.0f * i.ex), (double)(100.0f * i.ey), (double)(g * i.eth));
+    } else {
+        printf("Ultima ruta: %s; RMS ex %.1f cm, ey %.1f cm, eth %.1f grados; max %.1f cm y %.1f grados; %lu muestras\n",
+               texto_fin_nav(i.fin), (double)(100.0f * i.rms_ex), (double)(100.0f * i.rms_ey),
+               (double)(g * i.rms_eth), (double)(100.0f * i.max_pos), (double)(g * i.max_th),
+               (unsigned long)i.muestras);
+    }
+    printf("Ciclos de T_nav: %lu; con una rueda en su maximo (ultima ruta o teleop): %lu\n", (unsigned long)i.ciclos,
+           (unsigned long)i.limitadas);
+    return 0;
+}
+
+static int cmd_volcar_ruta(int argc, char **argv)
+{
+    anotar_comando(argc, argv);
+    nav_volcar();
+    return 0;
+}
+
+static int cmd_geometria(int argc, char **argv)
+{
+    anotar_comando(argc, argv);
+    float r_cm = 0.0f, l_cm = 0.0f;
+    if (argc == 3 && leer_real(argv[1], &r_cm) && leer_real(argv[2], &l_cm)) {
+        char err[96];
+        if (!nav_fijar_geometria(r_cm / 100.0f, l_cm / 100.0f, err, sizeof(err))) {
+            printf("No: %s\n", err);
+            return 1;
+        }
+        printf("Geometria: r = %.2f cm y L = %.2f cm; T_nav la usa desde el siguiente ciclo fuera de teleop y ruta.\n",
+               (double)r_cm, (double)l_cm);
+        printf("Queda en RAM: al reiniciar vuelve la de robot.cpp.\n");
+        return 0;
+    }
+    if (argc != 1) {
+        printf("Uso: geometria [<r_cm> <L_cm>]   (radio de rueda y distancia del centro al apoyo de cada rueda)\n");
+        return 1;
+    }
+    float r, l;
+    bool ok;
+    nav_geometria(&r, &l, &ok);
+    printf("Geometria: r = %.2f cm, L = %.2f cm (%s); ruedas R en -60, L en +60 y B en 180 grados\n",
+           (double)(100.0f * r), (double)(100.0f * l), ok ? "valida" : "SIN MEDIR");
+    return 0;
+}
+
 static int cmd_pid(int argc, char **argv)
 {
     anotar_comando(argc, argv);
@@ -1501,6 +1701,11 @@ void consola_preparar(void)
          .help = "Ganancias del PID de cada rueda: pid | pid <1|2|3> <Kp> <Ki> <Kd> | pid inicial | pid banco",
          .func = cmd_pid},
         {.command = "volcar", .help = "Respuesta del ultimo escalon en CSV: volcar [paso_ms]", .func = cmd_volcar},
+        {.command = "vel", .help = "Teleop por un tiempo (P6b): vel <vx m/s> <vy m/s> <w rad/s> [ms] [limite %]", .func = cmd_vel},
+        {.command = "ruta", .help = "Ruta desde idle (P6b): ruta recta|circulo|ocho|cuadrado ... (sin nada, la ayuda)", .func = cmd_ruta},
+        {.command = "nav", .help = "Estimador y ultima ruta (P6b): nav [cero]", .func = cmd_nav},
+        {.command = "volcar_ruta", .help = "Registro de la ultima ruta en CSV, a 50 Hz (P6b)", .func = cmd_volcar_ruta},
+        {.command = "geometria", .help = "Radio de rueda y de la base (P6b): geometria [<r_cm> <L_cm>]", .func = cmd_geometria},
         {.command = "autotune",
          .help = "Autotuning con el servidor de la PC: autotune [datos] <IP de la PC> [escala] [limite]; sin nada, el estado",
          .func = cmd_autotune},

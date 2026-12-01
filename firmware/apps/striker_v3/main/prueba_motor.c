@@ -43,6 +43,10 @@ static bool IRAM_ATTR vacia(const orden_motor_t *o)
         const bool l_ok = (l == l) && l > 0.0f && l <= 100.0f;
         return !e_ok || !l_ok;
     }
+    if (o->tipo == ORDEN_NAV) {
+        const float l = o->limite_pct;
+        return !((l == l) && l > 0.0f && l <= 100.0f);
+    }
     if (o->tipo != ORDEN_POTENCIA) {
         return true;
     }
