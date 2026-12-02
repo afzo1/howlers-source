@@ -97,6 +97,12 @@ volatile float s_atasco_r;
 volatile float s_atasco_y;
 volatile float s_atasco_u;
 std::uint32_t s_nav_vencidas;      // ms con la consigna vencida en la orden
+// Ultima consigna vencida (P7, 7.5): la escribe T_ctrl con un seqlock
+// (s_venc_seq impar mientras la cambia); la consola la copia.
+volatile std::int64_t s_venc_ultima_us;
+volatile std::int64_t s_venc_us;
+volatile std::int64_t s_venc_fin_us;
+volatile std::uint32_t s_venc_seq;
 volatile std::uint32_t s_at_muestras = 0;
 volatile std::uint32_t s_at_perdidas = 0;
 
@@ -328,12 +334,28 @@ void IRAM_ATTR pasoNav(float pct[3])
         s_nav_vencidas = 0;
     }
     consigna_ruedas_t sp;
-    const bool fresca = xQueuePeek(mb_wheel_sp, &sp, 0) == pdTRUE && (esp_timer_get_time() - sp.t_us) <= kNavVencidaUs;
+    const std::int64_t ahora = esp_timer_get_time();
+    const bool hay = xQueuePeek(mb_wheel_sp, &sp, 0) == pdTRUE;
+    const bool fresca = hay && (ahora - sp.t_us) <= kNavVencidaUs;
     if (fresca) {
         s_nav_sin_consigna = 0;
     } else {
         s_nav_vencidas = s_nav_vencidas + 1;
+        if (s_nav_sin_consigna == 0) {  // se acaba de vencer: desde aqui, ruedas a cero
+            s_venc_seq = s_venc_seq + 1;
+            __atomic_thread_fence(__ATOMIC_RELEASE);
+            s_venc_ultima_us = hay ? sp.t_us : 0;
+            s_venc_us = ahora;
+            s_venc_fin_us = 0;
+            __atomic_thread_fence(__ATOMIC_RELEASE);
+            s_venc_seq = s_venc_seq + 1;
+        }
         if (++s_nav_sin_consigna >= kNavSinConsignaMs) {
+            s_venc_seq = s_venc_seq + 1;
+            __atomic_thread_fence(__ATOMIC_RELEASE);
+            s_venc_fin_us = ahora;
+            __atomic_thread_fence(__ATOMIC_RELEASE);
+            s_venc_seq = s_venc_seq + 1;
             prueba_motor_terminar(&s_prueba, PM_FIN_SIN_CONSIGNA);
             pct[0] = pct[1] = pct[2] = 0.0f;
             return;
@@ -366,6 +388,20 @@ extern "C" void motores_nav_ruedas(float medida[3], float salida[3])
         medida[i] = s_nav_medida[i];
         salida[i] = s_nav_salida[i];
     }
+}
+
+extern "C" void motores_consigna_vencida(motores_vencida_t* v)
+{
+    std::uint32_t antes;
+    do {  // impar o cambiado: T_ctrl la estaba escribiendo, otra vez
+        antes = s_venc_seq;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        v->ultima_us = s_venc_ultima_us;
+        v->vencida_us = s_venc_us;
+        v->fin_us = s_venc_fin_us;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    } while ((antes & 1u) != 0 || antes != s_venc_seq);
+    v->seq = antes;
 }
 
 extern "C" int motores_ultimo_atasco(float* consigna, float* medida, float* salida)

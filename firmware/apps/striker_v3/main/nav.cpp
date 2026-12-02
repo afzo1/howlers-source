@@ -68,6 +68,11 @@ std::uint32_t s_reg_n = 0;
 std::atomic<float> s_patin_x{0.0f};
 std::atomic<float> s_patin_y{0.0f};
 
+// Prueba de la consigna vencida (P7, 7.5): la consola pide los ms y T_nav deja
+// de mandar consignas hasta s_congelar_hasta.
+std::atomic<std::uint32_t> s_congelar_ms{0};
+std::int64_t s_congelar_hasta = 0;
+
 // Geometria: la usa T_nav; la consola pide cambios.
 float s_geo_r = 0.0f;
 float s_geo_l = 0.0f;
@@ -384,6 +389,10 @@ extern "C" void nav_ciclo(int64_t liberacion_us)
         s_ref.pose = est.pose;  // fuera de una ruta, la referencia es la pose
     }
 
+    const std::uint32_t congelar = s_congelar_ms.exchange(0, std::memory_order_relaxed);
+    if (congelar > 0) {
+        s_congelar_hasta = ahora + static_cast<std::int64_t>(congelar) * 1000;
+    }
     if (consignas) {
         // El giro que el robot hara solo al trasladarse, restado de antemano
         // (guia 13); lo que quede lo corrige la parte integral del rumbo.
@@ -400,7 +409,9 @@ extern "C" void nav_ciclo(int64_t liberacion_us)
         }
         sp.seq = ++s_seq_sp;
         sp.t_us = esp_timer_get_time();
-        xQueueOverwrite(mb_wheel_sp, &sp);
+        if (ahora >= s_congelar_hasta) {  // congelada: T_ctrl debe vencerla
+            xQueueOverwrite(mb_wheel_sp, &sp);
+        }
         if (registrar) {
             Registro& r = s_reg[s_reg_n];
             r.t_ms = static_cast<std::uint32_t>((ahora - s_t0) / 1000);
@@ -452,6 +463,8 @@ extern "C" void nav_ciclo(int64_t liberacion_us)
         }
         s_tel_seq = o.seq;
         s_tel_hay = true;
+    } else {
+        s_congelar_hasta = 0;  // la prueba de la consigna vencida es solo para la orden en curso
     }
     publicarInfo(est, odo_ok, imu_ok, sano);
 }
@@ -476,6 +489,11 @@ extern "C" bool nav_fijar_geometria(float r_m, float l_m, char* err, size_t cap)
     s_geo_l_ped = l_m;
     s_geo_pedida.store(true, std::memory_order_release);
     return true;
+}
+
+extern "C" void nav_congelar_consignas(std::uint32_t ms)
+{
+    s_congelar_ms.store(ms < 50 ? 50 : (ms > 1000 ? 1000 : ms), std::memory_order_relaxed);
 }
 
 extern "C" void nav_patinaje(float* x_rad_m, float* y_rad_m)

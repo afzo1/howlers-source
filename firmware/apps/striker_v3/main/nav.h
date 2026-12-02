@@ -49,6 +49,10 @@ bool nav_fijar_geometria(float r_m, float l_m, char *err, size_t cap);
 void nav_patinaje(float *x_rad_m, float *y_rad_m);
 bool nav_fijar_patinaje(float x_rad_m, float y_rad_m, char *err, size_t cap);
 
+/* Prueba de seguridad del P7 (7.5, consigna vencida): T_nav deja de mandar
+ * consignas de rueda durante ms (de 50 a 1000), desde su siguiente ciclo. */
+void nav_congelar_consignas(uint32_t ms);
+
 /* Valida una ruta y la deja lista para el proximo modo Ruta; da su duracion. */
 bool nav_preparar_ruta(ruta_t tipo, float a, float b, float v, float *duracion_s, char *err, size_t cap);
 

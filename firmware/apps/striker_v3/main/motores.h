@@ -104,6 +104,16 @@ void motores_nav_ruedas(float medida[3], float salida[3]);
  * 1 = L, 2 = B; -1 = ninguna) y su consigna, medida y salida en ese momento. */
 int motores_ultimo_atasco(float *consigna, float *medida, float *salida);
 
+/* P7 (7.5, consigna vencida): lo que vio T_ctrl la ultima vez que una consigna
+ * de T_nav se le vencio (horas de esp_timer en us). seq sube con cada evento. */
+typedef struct {
+    uint32_t seq;
+    int64_t ultima_us;  /* hora de la ultima consigna (la que se vencio) */
+    int64_t vencida_us; /* primer ciclo con ella vencida: ruedas a cero */
+    int64_t fin_us;     /* fin de la orden por falta de consignas (0 si no hubo) */
+} motores_vencida_t;
+void motores_consigna_vencida(motores_vencida_t *v);
+
 /* ---------------------------------------------------------------------- */
 /* PID de rueda (P5a)                                                      */
 /* ---------------------------------------------------------------------- */

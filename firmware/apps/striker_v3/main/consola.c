@@ -1203,6 +1203,45 @@ static int cmd_nav(int argc, char **argv)
     return 0;
 }
 
+/* P7 (7.5, consigna vencida): T_nav deja de mandar consignas de rueda; T_ctrl
+ * debe ponerlas en cero a los 30 ms de la ultima y, tras 200 ms sin ninguna,
+ * terminar la orden. Solo en Teleop o Ruta, con el robot en el soporte. */
+static int cmd_prueba_consigna(int argc, char **argv)
+{
+    anotar_comando(argc, argv);
+    int ms = (argc > 1) ? atoi(argv[1]) : 300;
+    if (argc > 2 || ms < 50 || ms > 1000) {
+        printf("Uso: prueba_consigna [ms]   (de 50 a 1000; 300 si no se da). Solo en teleop o ruta, en el soporte.\n");
+        return 1;
+    }
+    sup_estado_t e;
+    supervisor_estado(&e);
+    if (e.modo != MODO_TELEOP && e.modo != MODO_RUTA) {
+        printf("Solo en teleop o ruta (ahora: %s). Por ejemplo, 'vel 0.1 0 0 5000 30' y enseguida esta prueba.\n",
+               modos_nombre(e.modo));
+        return 1;
+    }
+    motores_vencida_t a, b;
+    motores_consigna_vencida(&a);
+    nav_congelar_consignas((uint32_t)ms);
+    vTaskDelay(pdMS_TO_TICKS(ms + 300));
+    motores_consigna_vencida(&b);
+    if (b.seq == a.seq) {
+        printf("T_ctrl no vio ninguna consigna vencida: la orden termino antes o T_nav no mandaba consignas.\n");
+        return 1;
+    }
+    printf("T_nav dejo de mandar consignas durante %d ms.\n", ms);
+    printf("T_ctrl dio la ultima por vencida a los %.1f ms (esperado: de 30 a 31) y desde ahi pidio cero a las ruedas.\n",
+           (double)(b.vencida_us - b.ultima_us) / 1000.0);
+    if (b.fin_us != 0) {
+        printf("Y termino la orden a los %.1f ms de la ultima consigna (esperado: 30 + 200 = ~230 ms).\n",
+               (double)(b.fin_us - b.ultima_us) / 1000.0);
+    } else {
+        printf("La orden siguio: T_nav volvio a mandar consignas antes de 200 ms sin ninguna.\n");
+    }
+    return 0;
+}
+
 static int cmd_volcar_ruta(int argc, char **argv)
 {
     anotar_comando(argc, argv);
@@ -1737,6 +1776,9 @@ void consola_preparar(void)
          .help = "Estimador y ultima ruta (P6b): nav [cero]; compensacion del patinaje (P7): nav patinaje [<kx> <ky>]",
          .func = cmd_nav},
         {.command = "volcar_ruta", .help = "Registro de la ultima ruta en CSV, a 50 Hz (P6b)", .func = cmd_volcar_ruta},
+        {.command = "prueba_consigna",
+         .help = "Solo P7, en el soporte: T_nav deja de mandar consignas en teleop o ruta: prueba_consigna [ms]",
+         .func = cmd_prueba_consigna},
         {.command = "geometria", .help = "Radio de rueda y de la base (P6b): geometria [<r_cm> <L_cm>]", .func = cmd_geometria},
         {.command = "autotune",
          .help = "Autotuning con el servidor de la PC: autotune [datos] <IP de la PC> [escala] [limite]; sin nada, el estado",
