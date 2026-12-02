@@ -205,7 +205,7 @@ class Estacion:
         f = open(os.path.join(self.carpeta_logs, archivo), "w", newline="")
         w = csv.writer(f)
         w.writerow(["t_s", "ms", "modo", "x_m", "y_m", "th_rad", "xr_m", "yr_m", "thr_rad",
-                    "ex_m", "ey_m", "eth_rad", "falla", "fin"])
+                    "ex_m", "ey_m", "eth_rad", "thi_rad", "tho_rad", "falla", "fin"])
         self.num_corrida += 1
         self.corrida = {"id": self.num_corrida, "nombre": nombre, "modo": modo, "activa": True,
                         "archivo": archivo, "f": f, "w": w, "t0": ahora, "ms0": None, "puntos": [],
@@ -222,10 +222,11 @@ class Estacion:
         if c["ms0"] is None:
             c["ms0"] = ms
         t = (ms - c["ms0"]) / 1000.0
-        ex, ey, eth = x - xr, y - yr, wrap(th - thr)
+        ex, ey, eth = xr - x, yr - y, wrap(thr - th)  # como el plan (6.6): referencia menos estimado
         c["puntos"].append([round(t, 3), x, y, th, xr, yr, thr])
         c["w"].writerow([("%.3f" % t), ms, msg.get("modo", ""), x, y, th, xr, yr, thr,
-                         ("%.4f" % ex), ("%.4f" % ey), ("%.4f" % eth), msg.get("falla", ""), msg.get("fin", "")])
+                         ("%.4f" % ex), ("%.4f" % ey), ("%.4f" % eth), msg.get("thi", ""), msg.get("tho", ""),
+                         msg.get("falla", ""), msg.get("fin", "")])
 
     def _cerrar_corrida(self, fin):
         c = self.corrida
@@ -236,9 +237,9 @@ class Estacion:
         r = {"id": c["id"], "nombre": c["nombre"], "archivo": c["archivo"], "fin": fin,
              "dur_s": round(pts[-1][0], 1) if pts else 0.0, "n": len(pts)}
         if pts:
-            ex = [p[1] - p[4] for p in pts]
-            ey = [p[2] - p[5] for p in pts]
-            et = [wrap(p[3] - p[6]) for p in pts]
+            ex = [p[4] - p[1] for p in pts]
+            ey = [p[5] - p[2] for p in pts]
+            et = [wrap(p[6] - p[3]) for p in pts]
             rms = lambda v: math.sqrt(sum(a * a for a in v) / len(v))  # noqa: E731
             r.update(rms_ex_cm=round(100 * rms(ex), 1), rms_ey_cm=round(100 * rms(ey), 1),
                      rms_eth_gr=round(math.degrees(rms(et)), 1),

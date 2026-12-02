@@ -166,6 +166,7 @@ class Robot:
         self.fin = ""
         self.t_latido = None
         self.x = self.y = self.th = 0.0
+        self.th_ruedas = 0.0  # lo que dirian las ruedas: sin la deriva (patinaje) que ellas no ven
         self.vx = self.vy = self.w = 0.0  # velocidad real (marco del mundo)
         self.ref = (0.0, 0.0, 0.0)
         self.ruta = None
@@ -245,7 +246,7 @@ class Robot:
             self.ruta = Ruta(msg)
             self.t_ruta = ahora
             self.t_error = 0.0
-            self.x = self.y = self.th = 0.0
+            self.x = self.y = self.th = self.th_ruedas = 0.0
             self.vx = self.vy = self.w = 0.0
             self.modo, self.fin = "ruta", ""
             self.log("PC: ruta %s de %.1f s; la pose empieza en (0, 0, 0)" % (self.ruta.tipo, self.ruta.total))
@@ -361,6 +362,9 @@ class Robot:
         self.x += self.vx * dt
         self.y += self.vy * dt
         self.th = wrap(self.th + self.w * dt)
+        if self.modo not in ("idle", "falla"):
+            deriva = self.args.deriva * math.hypot(bx, by) / 0.3
+            self.th_ruedas = wrap(self.th_ruedas + (self.w - deriva) * dt)
 
     def telemetria(self, ahora):
         if self.pc is None:
@@ -370,6 +374,7 @@ class Robot:
                "x": round(self.x + random.gauss(0, r), 3), "y": round(self.y + random.gauss(0, r), 3),
                "th": round(wrap(self.th + random.gauss(0, r)), 3),
                "xr": round(self.ref[0], 3), "yr": round(self.ref[1], 3), "thr": round(self.ref[2], 3),
+               "thi": round(wrap(self.th + random.gauss(0, r)), 3), "tho": round(self.th_ruedas, 3),
                "falla": self.falla, "fin": self.fin}
         if random.random() >= self.args.perdida:
             self.sock.sendto(json.dumps(tel, separators=(",", ":")).encode(), (self.pc, PUERTO_TEL))

@@ -50,6 +50,8 @@ struct Registro {
     float c[3];  // consigna de cada rueda (rad/s)
     float m[3];  // lo que mide el PID de cada rueda (rad/s)
     float u[3];  // salida del PID de cada rueda (%)
+    float thi;   // rumbo de la IMU desde el inicio de la ruta (rad)
+    float tho;   // rumbo de las ruedas solas (rad)
 };
 
 OmniKinematics s_kin;
@@ -396,6 +398,8 @@ extern "C" void nav_ciclo(int64_t liberacion_us)
             r.xr = s_ref.pose.x_m;
             r.yr = s_ref.pose.y_m;
             r.thr = s_ref.pose.theta_rad;
+            r.thi = s_th_imu;
+            r.tho = s_tho;
             motores_nav_ruedas(r.m, r.u);  // del ciclo de T_ctrl anterior
             for (std::size_t i = 0; i < 3; i++) {
                 r.c[i] = sp.w_rad_s[i];
@@ -429,6 +433,8 @@ extern "C" void nav_ciclo(int64_t liberacion_us)
         tr.pose[3] = s_ref.pose.x_m;
         tr.pose[4] = s_ref.pose.y_m;
         tr.pose[5] = s_ref.pose.theta_rad;
+        tr.pose[6] = s_th_imu;  // para separar un giro del robot (los dos) de un patinaje (solo la IMU) o de un salto de la IMU
+        tr.pose[7] = s_tho;
         if (xMessageBufferSend(mbuf_telemetry, &tr, sizeof(tr), 0) != sizeof(tr)) {
             g_tel_sin_espacio = g_tel_sin_espacio + 1;  // volatile: sin ++ en C++20
         }
@@ -592,16 +598,16 @@ extern "C" void nav_volcar(void)
         return;
     }
     std::atomic_thread_fence(std::memory_order_acquire);
-    std::printf("ruta,t_ms,x_m,y_m,th_rad,xr_m,yr_m,thr_rad,cR,cL,cB,mR,mL,mB,uR,uL,uB\n");
+    std::printf("ruta,t_ms,x_m,y_m,th_rad,xr_m,yr_m,thr_rad,cR,cL,cB,mR,mL,mB,uR,uL,uB,thi_rad,tho_rad\n");
     for (std::uint32_t k = 0; k < s_reg_n; k++) {
         const Registro& r = s_reg[k];
-        std::printf("ruta,%lu,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.1f,%.1f,%.1f\n",
+        std::printf("ruta,%lu,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.1f,%.1f,%.1f,%.4f,%.4f\n",
                     static_cast<unsigned long>(r.t_ms), static_cast<double>(r.x), static_cast<double>(r.y),
                     static_cast<double>(r.th), static_cast<double>(r.xr), static_cast<double>(r.yr),
                     static_cast<double>(r.thr), static_cast<double>(r.c[0]), static_cast<double>(r.c[1]),
                     static_cast<double>(r.c[2]), static_cast<double>(r.m[0]), static_cast<double>(r.m[1]),
                     static_cast<double>(r.m[2]), static_cast<double>(r.u[0]), static_cast<double>(r.u[1]),
-                    static_cast<double>(r.u[2]));
+                    static_cast<double>(r.u[2]), static_cast<double>(r.thi), static_cast<double>(r.tho));
     }
     std::printf("volcar_ruta: %lu muestras (50 Hz)\n", static_cast<unsigned long>(s_reg_n));
 }

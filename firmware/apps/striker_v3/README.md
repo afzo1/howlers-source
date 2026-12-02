@@ -153,7 +153,7 @@ Teleoperación y rutas con la odometría y la IMU (decisión D42 del plan; domin
 | `vel <vx> <vy> <w> [ms] [limite]` | Teleop por un tiempo (P6b): velocidad del cuerpo en m/s y rad/s (hasta 0,35 m/s y 2 rad/s en Striker 1), de 100 a 10 000 ms (2000 por defecto) y límite de potencia en % (30 por defecto, hasta el techo de Autotune). Desde Idle o Teleop; al terminar, Idle |
 | `ruta recta\|circulo\|ocho\|cuadrado ...` | Ruta desde Idle (P6b): `ruta recta <largo m> <rumbo grados> <v>`, `ruta circulo <radio> <a\|h> <vueltas> <v>`, `ruta ocho <radio> <vueltas> <v>` o `ruta cuadrado <lado> <v>`, con el límite al final si se quiere. La pose empieza en (0, 0, 0). Al terminar, el error frente a la referencia |
 | `nav [cero]` | Estimador (pose, velocidad, desviación, sensores, rechazos del rumbo), lo que dicen solo las ruedas y solo la IMU desde el último `nav cero` o ruta, el giro de cada rueda y la ruta en curso o la última con su error. `nav cero` pone todo en cero |
-| `volcar_ruta` | La última ruta en CSV a 50 Hz: `t_ms,x_m,y_m,th_rad,xr_m,yr_m,thr_rad` (estimado y referencia) y, de cada rueda, la consigna (`cR,cL,cB`, rad/s), lo que mide su PID (`mR,mL,mB`) y su salida (`uR,uL,uB`, %) |
+| `volcar_ruta` | La última ruta en CSV a 50 Hz: `t_ms,x_m,y_m,th_rad,xr_m,yr_m,thr_rad` (estimado y referencia) y, de cada rueda, la consigna (`cR,cL,cB`, rad/s), lo que mide su PID (`mR,mL,mB`) y su salida (`uR,uL,uB`, %); desde P6a, el rumbo de la IMU y el de las ruedas solas (`thi_rad,tho_rad`) |
 | `geometria [<r_cm> <L_cm>]` | Radio de rueda y distancia del centro al apoyo de cada rueda: los muestra o los cambia en RAM (al reiniciar vuelven los de `robot.cpp`) |
 | `imu [s]` | IMU: puerto, sesgo del giroscopio, acelerómetro, campo magnético, temperatura, contadores desde el arranque (muestras crudas, tramas de estado, CRC malo, repetidas, huecos, reinicios de la TM151, pedidos) y, durante s segundos (10 por defecto; 0 = solo eso), rumbo, giro, alabeo y cabeceo 5 veces por segundo. Al final, el cambio del rumbo (promedio del último segundo menos el del primero) y su variación total |
 
@@ -200,9 +200,9 @@ Un JSON por datagrama UDP, de 512 B como máximo (plan de la Entrega 2, 6.1):
 | Ruta (P6a) | PC → placa | `{"t":"ruta","tipo":"circulo","R":0.5,"horario":false,"vueltas":1,"v":0.3,"lim":50,"seq":9}` |
 | Autotuning (P6a) | PC → placa | `{"t":"autotune","ip":"192.168.1.10","puerto":8888,"seq":10}` |
 | Respuesta | placa → PC (al puerto de origen) | `{"t":"ack","seq":5,"ok":false,"err":"sensores no listos"}` |
-| Telemetría | placa → PC (12346), 50 Hz y en cada cambio de modo | `{"t":"tel","ms":123456,"modo":"ruta","x":0.412,"y":0.020,"th":0.010,"xr":0.420,"yr":0.000,"thr":0.000,"falla":"","fin":""}` |
+| Telemetría | placa → PC (12346), 50 Hz y en cada cambio de modo | `{"t":"tel","ms":123456,"modo":"ruta","x":0.412,"y":0.020,"th":0.010,"xr":0.420,"yr":0.000,"thr":0.000,"thi":0.012,"tho":0.008,"falla":"","fin":""}` |
 
-Todos los campos, rangos y respuestas, en [`05_protocolo_udp.md`](../../../docs/striker_v3/05_protocolo_udp.md). `fin` es el resultado de la última ruta (`terminada`, `error`, `estimador`, `sin_ruta` o `giro`). Un campo que falta o no sirve se responde con `"campo no valido: <campo>"`. El lector de JSON ([`protocolo.c`](main/protocolo.c)) no usa memoria dinámica y rechaza cualquier datagrama que no sea un objeto válido.
+Todos los campos, rangos y respuestas, en [`05_protocolo_udp.md`](../../../docs/striker_v3/05_protocolo_udp.md). `thi` y `tho` son el rumbo de la IMU y el de las ruedas solas desde el inicio de la ruta (o `nav cero`): si los dos giran, giró el robot; si solo la IMU, patinaron las ruedas; si la IMU salta, es ella. `fin` es el resultado de la última ruta (`terminada`, `error`, `estimador`, `sin_ruta` o `giro`). Un campo que falta o no sirve se responde con `"campo no valido: <campo>"`. El lector de JSON ([`protocolo.c`](main/protocolo.c)) no usa memoria dinámica y rechaza cualquier datagrama que no sea un objeto válido.
 
 El script [`herramientas/latido_pc.py`](herramientas/latido_pc.py) (Python 3, sin paquetes extra) envía el latido, muestra la telemetría y mide los cortes:
 

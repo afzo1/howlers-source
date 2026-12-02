@@ -875,20 +875,20 @@ int proto_ack(char *out, size_t cap, bool con_seq, uint32_t seq, bool ok, const 
 }
 
 int proto_tel(char *out, size_t cap, uint32_t ms, const char *modo, const char *falla, const char *fin,
-              const float pose[6])
+              const float pose[8])
 {
     char m[PROTO_MAX_TEXTO];
     char f[32];
     char r[PROTO_MAX_TEXTO];
-    double v[6];
+    double v[8];
     copiar_limpio(m, sizeof(m), modo);
     copiar_limpio(f, sizeof(f), falla);
     copiar_limpio(r, sizeof(r), fin);
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 8; i++) {
         v[i] = isfinite(pose[i]) ? (double)pose[i] : 0.0; /* "nan" no es JSON */
     }
     return snprintf(out, cap,
                     "{\"t\":\"tel\",\"ms\":%lu,\"modo\":\"%s\",\"x\":%.3f,\"y\":%.3f,\"th\":%.3f,"
-                    "\"xr\":%.3f,\"yr\":%.3f,\"thr\":%.3f,\"falla\":\"%s\",\"fin\":\"%s\"}",
-                    (unsigned long)ms, m, v[0], v[1], v[2], v[3], v[4], v[5], f, r);
+                    "\"xr\":%.3f,\"yr\":%.3f,\"thr\":%.3f,\"thi\":%.3f,\"tho\":%.3f,\"falla\":\"%s\",\"fin\":\"%s\"}",
+                    (unsigned long)ms, m, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], f, r);
 }

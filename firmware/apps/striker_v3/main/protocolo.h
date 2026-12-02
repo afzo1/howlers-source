@@ -95,11 +95,11 @@ const char *proto_error_texto(proto_err_t e);
  * Devuelve lo mismo que snprintf. */
 int proto_ack(char *out, size_t cap, bool con_seq, uint32_t seq, bool ok, const char *err);
 
-/* {"t":"tel","ms":...,"modo":"...","x":...,"y":...,"th":...,"xr":...,"yr":...,"thr":...,"falla":"...","fin":"..."}.
- * pose = x, y, theta, x_ref, y_ref, theta_ref; fin = resultado de la ultima
- * ruta ("" si no hay). Devuelve lo mismo que snprintf. */
+/* {"t":"tel","ms":...,"modo":"...","x":...,"y":...,"th":...,"xr":...,"yr":...,"thr":...,"thi":...,"tho":...,
+ *  "falla":"...","fin":"..."}. pose = x, y, theta, x_ref, y_ref, theta_ref, rumbo de la IMU y rumbo de
+ * las ruedas; fin = resultado de la ultima ruta ("" si no hay). Devuelve lo mismo que snprintf. */
 int proto_tel(char *out, size_t cap, uint32_t ms, const char *modo, const char *falla, const char *fin,
-              const float pose[6]);
+              const float pose[8]);
 
 #ifdef __cplusplus
 }

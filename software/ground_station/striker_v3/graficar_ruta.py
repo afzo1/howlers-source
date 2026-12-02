@@ -4,6 +4,7 @@ frente a la referencia y errores ex, ey y eθ en el tiempo, con RMS y máximo.
 
 Lee dos formatos:
   - el CSV de una corrida de la estación web (logs/AAAAMMDD_HHMMSS_<ruta>.csv);
+    errores como en el plan (6.6): ex = xr - x, ey = yr - y, eθ = θr - θ;
   - lo que imprime 'volcar_ruta' en la consola del robot (copiado del monitor a
     un archivo de texto; se ignoran las líneas que no son de la tabla). Si trae
     las columnas de las ruedas, hace además una figura con la consigna, la
@@ -42,6 +43,7 @@ def leer(ruta_archivo):
     for i, ln in enumerate(lineas):
         if [c.strip() for c in ln.split(",")][:len(CAB_WEB)] == CAB_WEB:
             col = {k: [] for k in ("t", "x", "y", "th", "xr", "yr", "thr")}
+            rumbos = {"thi": [], "tho": []}
             for r in csv.DictReader(lineas[i:]):
                 try:
                     vals = [float(r[k]) for k in ("t_s", "x_m", "y_m", "th_rad", "xr_m", "yr_m", "thr_rad")]
@@ -49,6 +51,13 @@ def leer(ruta_archivo):
                     continue
                 for k, v in zip(col, vals):
                     col[k].append(v)
+                for k in rumbos:  # desde P6a: rumbo de la IMU y de las ruedas solas
+                    try:
+                        rumbos[k].append(float(r.get(k + "_rad") or "nan"))
+                    except ValueError:
+                        rumbos[k].append(float("nan"))
+            if rumbos["thi"] and all(not math.isnan(v) for v in rumbos["thi"] + rumbos["tho"]):
+                col.update(rumbos)
             return [(base, col)]
     rutas = leer_volcar(lineas)
     if not rutas:
@@ -92,6 +101,8 @@ def leer_volcar(lineas):
                "xr": c["xr_m"], "yr": c["yr_m"], "thr": c["thr_rad"]}
         if all(("c" + r) in c and ("m" + r) in c and ("u" + r) in c for r in ("R", "L", "B")):
             col["ruedas"] = {r: (c["c" + r], c["m" + r], c["u" + r]) for r in ("R", "L", "B")}
+        if "thi_rad" in c and "tho_rad" in c:
+            col["thi"], col["tho"] = c["thi_rad"], c["tho_rad"]
         salida.append(col)
     return salida
 
@@ -104,9 +115,10 @@ def estadisticas(v):
 
 def graficar(nombre, col, carpeta):
     t = col["t"]
-    ex = [100 * (a - b) for a, b in zip(col["x"], col["xr"])]
-    ey = [100 * (a - b) for a, b in zip(col["y"], col["yr"])]
-    eth = [math.degrees(wrap(a - b)) for a, b in zip(col["th"], col["thr"])]
+    # Como el plan (6.6): referencia menos estimado.
+    ex = [100 * (b - a) for a, b in zip(col["x"], col["xr"])]
+    ey = [100 * (b - a) for a, b in zip(col["y"], col["yr"])]
+    eth = [math.degrees(wrap(b - a)) for a, b in zip(col["th"], col["thr"])]
     res = {k: estadisticas(v) for k, v in (("ex", ex), ("ey", ey), ("eth", eth))}
 
     fig = plt.figure(figsize=(11, 6.2), constrained_layout=True)
@@ -136,6 +148,23 @@ def graficar(nombre, col, carpeta):
     fig.savefig(archivo, dpi=130)
     plt.close(fig)
     archivos = [archivo]
+
+    if "thi" in col:
+        fig, a = plt.subplots(figsize=(10, 4), constrained_layout=True)
+        a.plot(t, [math.degrees(wrap(v)) for v in col["thr"]], "--", color="#d9822b", lw=1.4, label="referencia")
+        a.plot(t, [math.degrees(wrap(v)) for v in col["th"]], color="#1f6feb", lw=1.6, label="estimado (EKF)")
+        a.plot(t, [math.degrees(wrap(v)) for v in col["thi"]], color="#1a7f37", lw=1.0, label="IMU")
+        a.plot(t, [math.degrees(wrap(v)) for v in col["tho"]], color="#7a7f87", lw=1.0, label="ruedas solas")
+        a.set_xlabel("t (s)")
+        a.set_ylabel("rumbo (grados)")
+        a.grid(True, color="#e3e5e8")
+        a.legend(loc="best", fontsize=8)
+        a.set_title(nombre + ": rumbo (si giran la IMU y las ruedas, giró el robot; si solo la IMU, patinaron "
+                    "las ruedas)", fontsize=9.5)
+        archivo = os.path.join(carpeta, nombre + "_rumbo.png")
+        fig.savefig(archivo, dpi=130)
+        plt.close(fig)
+        archivos.append(archivo)
 
     if "ruedas" in col:
         fig, ejes = plt.subplots(3, 1, figsize=(10, 7), sharex=True, constrained_layout=True)

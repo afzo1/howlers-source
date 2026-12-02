@@ -50,9 +50,11 @@ Abrir <http://localhost:5000>. La PC y el robot deben estar en la misma red WiFi
 Cada vez que el robot entra en Ruta, Teleop o Autotune, la estación abre `logs/AAAAMMDD_HHMMSS_<nombre>.csv` (por ejemplo, `20261201_101500_circulo_R0.40_v0.20.csv`) y lo cierra cuando el modo cambia:
 
 ```text
-t_s,ms,modo,x_m,y_m,th_rad,xr_m,yr_m,thr_rad,ex_m,ey_m,eth_rad,falla,fin
-0.000,123456,ruta,0.0,0.0,0.0,0.0,0.0,0.0,0.0000,0.0000,0.0000,,
+t_s,ms,modo,x_m,y_m,th_rad,xr_m,yr_m,thr_rad,ex_m,ey_m,eth_rad,thi_rad,tho_rad,falla,fin
+0.000,123456,ruta,0.0,0.0,0.0,0.0,0.0,0.0,0.0000,0.0000,0.0000,0.0,0.0,,
 ```
+
+Los errores son los del plan (6.6): ex = xr − x, ey = yr − y y eθ = θr − θ. `thi_rad` y `tho_rad` son el rumbo de la IMU y el de las ruedas solas: si los dos giran, giró el robot; si solo la IMU, patinaron las ruedas; si la IMU salta y las ruedas no, es la IMU.
 
 ## Figuras para el informe
 
@@ -61,7 +63,7 @@ python graficar_ruta.py logs/20261201_101500_circulo_R0.40_v0.20.csv
 python graficar_ruta.py volcar.txt --salida figuras    # lo que imprimió volcar_ruta, copiado del monitor
 ```
 
-Escribe un PNG por ruta (trayectoria XY y ex, ey y eθ con RMS y máximo) e imprime el resumen. Con lo de `volcar_ruta` (100 Hz de `T_nav` guardados a 50 Hz, con las columnas de las ruedas desde `e0a53d8`), además un PNG con la consigna, la medida y la salida de cada rueda.
+Escribe un PNG por ruta (trayectoria XY y ex, ey y eθ con RMS y máximo), otro con el rumbo (estimado, de la IMU, de las ruedas y referencia) si el archivo los trae, e imprime el resumen. Con lo de `volcar_ruta` (100 Hz de `T_nav` guardados a 50 Hz, con las columnas de las ruedas desde `e0a53d8`), además un PNG con la consigna, la medida y la salida de cada rueda.
 
 ## Robot simulado
 

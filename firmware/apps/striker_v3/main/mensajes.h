@@ -166,7 +166,8 @@ typedef struct {
     uint8_t falla;    /* falla_t */
     uint8_t fin_ruta; /* nav_fin_t de la ultima ruta (P6a) */
     uint8_t reservado;
-    float pose[6]; /* x, y, theta, x_ref, y_ref, theta_ref (m y rad) */
+    float pose[8]; /* x, y, theta, x_ref, y_ref, theta_ref y, desde el inicio de la ruta o
+                      'nav cero', el rumbo de la IMU y el de las ruedas solas (m y rad; P6a) */
 } trama_tel_t;
 
 /* mb_wheel_sp: T_nav -> T_ctrl. 3 x rad/s, secuencia y marca de tiempo, 24 B. */

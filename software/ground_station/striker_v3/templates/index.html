@@ -190,7 +190,7 @@
     <canvas id="xy"></canvas>
   </div>
   <div class="tarjeta">
-    <h2>Errores de la corrida (estimada − referencia)</h2>
+    <h2>Errores de la corrida (referencia − estimada)</h2>
     <div class="errores">
       <div><canvas id="g-ex"></canvas><p class="cifra" id="c-ex">ex</p></div>
       <div><canvas id="g-ey"></canvas><p class="cifra" id="c-ey">ey</p></div>
@@ -397,9 +397,9 @@ function serie(id, idCifra, valores, unidad, nombre) {
 function dibujar() {
   pendienteDibujo = false;
   dibujarXY();
-  const ex = puntos.map((p) => 100 * (p[1] - p[4]));
-  const ey = puntos.map((p) => 100 * (p[2] - p[5]));
-  const et = puntos.map((p) => GR * envolver(p[3] - p[6]));
+  const ex = puntos.map((p) => 100 * (p[4] - p[1]));  // como el plan (6.6): referencia menos estimada
+  const ey = puntos.map((p) => 100 * (p[5] - p[2]));
+  const et = puntos.map((p) => GR * envolver(p[6] - p[3]));
   serie("g-ex", "c-ex", ex, "cm", "ex");
   serie("g-ey", "c-ey", ey, "cm", "ey");
   serie("g-eth", "c-eth", et, "°", "eθ");

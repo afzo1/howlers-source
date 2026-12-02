@@ -82,7 +82,7 @@ Un `vel` se manda sin `seq` (20 por segundo): su respuesta llega sin `seq`, y la
 ## 5.4 Telemetría
 
 ```json
-{"t":"tel","ms":123456,"modo":"ruta","x":0.412,"y":0.020,"th":0.010,"xr":0.420,"yr":0.000,"thr":0.000,"falla":"","fin":""}
+{"t":"tel","ms":123456,"modo":"ruta","x":0.412,"y":0.020,"th":0.010,"xr":0.420,"yr":0.000,"thr":0.000,"thi":0.012,"tho":0.008,"falla":"","fin":""}
 ```
 
 | Campo | Contenido |
@@ -91,9 +91,10 @@ Un `vel` se manda sin `seq` (20 por segundo): su respuesta llega sin `seq`, y la
 | `modo`, `falla` | Modo y falla vigentes (`idle`, `teleop`, `ruta`, `autotune`, `calibracion`, `falla`; la falla por su nombre) |
 | `x`, `y`, `th` | Pose estimada por el EKF (m, m, rad), en el marco de la pose al empezar la ruta: x al frente, y a la izquierda, giro antihorario positivo |
 | `xr`, `yr`, `thr` | Referencia de la ruta en el mismo instante |
+| `thi`, `tho` | Rumbo de la IMU y rumbo de las ruedas solas (rad) desde el inicio de la ruta o `nav cero`. Si los dos giran, giró el robot; si solo la IMU, patinaron las ruedas (una junta del piso, por ejemplo); si la IMU salta y las ruedas no, es la IMU |
 | `fin` | Resultado de la última ruta: `""` (ninguna), `terminada`, `error` (más de 30 cm o 30° durante 0,5 s), `estimador` (dejó de estar sano), `sin_ruta` o `giro` (ruedas e IMU al revés). La estación lo lee cuando el modo sale de `ruta` |
 
-Los errores de la estación son ex = x − xr, ey = y − yr y eθ = θ − θr (envuelto a ±180°), los mismos que escribe la consola al terminar una ruta.
+Los errores de la estación son los del plan (6.6): ex = xr − x, ey = yr − y y eθ = θr − θ (llevado a ±180°). Sus RMS y máximos son los que escribe la consola al terminar una ruta.
 
 ## 5.5 Reglas de seguridad del enlace
 

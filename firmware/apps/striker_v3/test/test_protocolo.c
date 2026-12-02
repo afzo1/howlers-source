@@ -224,15 +224,16 @@ static void casos_respuestas(void)
     n = proto_ack(corto, sizeof(corto), true, 81, true, "");
     REVISAR(n >= (int)sizeof(corto) && strlen(corto) == sizeof(corto) - 1);
 
-    float pose[6] = {0.41f, 0.02f, 0.01f, 0.42f, 0.0f, NAN};
+    float pose[8] = {0.41f, 0.02f, 0.01f, 0.42f, 0.0f, NAN, 0.012f, -0.5f};
     n = proto_tel(out, sizeof(out), 123456, "ruta", "", "", pose);
     REVISAR(n > 0 && strcmp(out, "{\"t\":\"tel\",\"ms\":123456,\"modo\":\"ruta\",\"x\":0.410,\"y\":0.020,\"th\":0.010,"
-                                 "\"xr\":0.420,\"yr\":0.000,\"thr\":0.000,\"falla\":\"\",\"fin\":\"\"}") == 0);
+                                 "\"xr\":0.420,\"yr\":0.000,\"thr\":0.000,\"thi\":0.012,\"tho\":-0.500,"
+                                 "\"falla\":\"\",\"fin\":\"\"}") == 0);
     /* La telemetria es JSON valido para el mismo lector (su tipo no es una orden). */
     REVISAR(proto_parsear(out, (size_t)n, &m) == PROTO_ERR_TIPO);
-    float ceros[6] = {0};
-    n = proto_tel(out, sizeof(out), 4294967295u, "calibracion", "desborde_ctrl", "estimador", ceros);
-    REVISAR(n > 0 && n < 220 && strstr(out, "\"fin\":\"estimador\"}") != NULL);
+    float extremos[8] = {-10.0f, 10.0f, -3.142f, -10.0f, 10.0f, 3.142f, -3.142f, 3.142f};
+    n = proto_tel(out, sizeof(out), 4294967295u, "calibracion", "desborde_ctrl", "estimador", extremos);
+    REVISAR(n > 0 && n < 256 && strstr(out, "\"fin\":\"estimador\"}") != NULL); /* cabe en el buffer de 256 B */
 }
 
 /* Datagramas al azar: sobre todo caracteres de JSON, para llegar lejos en el lector. */
