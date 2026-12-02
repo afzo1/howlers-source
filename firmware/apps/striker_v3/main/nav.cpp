@@ -43,6 +43,7 @@ constexpr float kAbortaThRad = 0.5236f;   // 30 grados
 constexpr std::int64_t kAbortaUs = 500000;
 constexpr float kAsentarS = 0.5f;         // despues del final de la referencia
 constexpr std::uint32_t kRegMax = 4500;   // 90 s a 50 Hz
+constexpr float kPatinMax = 5.0f;         // rad/m: 'nav patinaje' (con 0,35 m/s, 1,75 rad/s)
 
 struct Registro {
     std::uint32_t t_ms;
@@ -61,6 +62,11 @@ PoseTracker s_seg;
 RouteTrajectory s_prep;  // solo T_supervisor: valida las rutas pedidas
 Registro* s_reg = nullptr;
 std::uint32_t s_reg_n = 0;
+
+// Giro por patinaje que se resta de la orden (rad/m; robot.cpp, D49): lo lee
+// T_nav en cada ciclo y lo cambia la consola ('nav patinaje').
+std::atomic<float> s_patin_x{0.0f};
+std::atomic<float> s_patin_y{0.0f};
 
 // Geometria: la usa T_nav; la consola pide cambios.
 float s_geo_r = 0.0f;
@@ -194,6 +200,8 @@ extern "C" void nav_iniciar(void)
 {
     s_geo_r = kRobotElegido.geometry.wheel_radius_m;
     s_geo_l = kRobotElegido.geometry.base_radius_m;
+    s_patin_x.store(kRobotElegido.slip_yaw.yaw_per_m_x, std::memory_order_relaxed);
+    s_patin_y.store(kRobotElegido.slip_yaw.yaw_per_m_y, std::memory_order_relaxed);
     configurarCinematica(s_kin, s_geo_r, s_geo_l);
     const RouteTrajectory::Limits l = limitesRuta();
     s_tray.setLimits(l);
@@ -377,6 +385,10 @@ extern "C" void nav_ciclo(int64_t liberacion_us)
     }
 
     if (consignas) {
+        // El giro que el robot hara solo al trasladarse, restado de antemano
+        // (guia 13); lo que quede lo corrige la parte integral del rumbo.
+        cmd = compensateSlipYaw(cmd, s_patin_x.load(std::memory_order_relaxed),
+                                s_patin_y.load(std::memory_order_relaxed));
         WheelSpeeds ws;
         s_kin.toWheels(cmd, ws);  // ceros si no hay geometria
         if (OmniKinematics::limitWheels(ws, kRobotElegido.limits.max_wheel_rad_s) < 1.0f) {
@@ -463,6 +475,25 @@ extern "C" bool nav_fijar_geometria(float r_m, float l_m, char* err, size_t cap)
     s_geo_r_ped = r_m;
     s_geo_l_ped = l_m;
     s_geo_pedida.store(true, std::memory_order_release);
+    return true;
+}
+
+extern "C" void nav_patinaje(float* x_rad_m, float* y_rad_m)
+{
+    *x_rad_m = s_patin_x.load(std::memory_order_relaxed);
+    *y_rad_m = s_patin_y.load(std::memory_order_relaxed);
+}
+
+extern "C" bool nav_fijar_patinaje(float x_rad_m, float y_rad_m, char* err, size_t cap)
+{
+    if (!std::isfinite(x_rad_m) || !std::isfinite(y_rad_m) || std::fabs(x_rad_m) > kPatinMax ||
+        std::fabs(y_rad_m) > kPatinMax) {
+        std::snprintf(err, cap, "cada coeficiente va de -%.0f a %.0f rad/m", static_cast<double>(kPatinMax),
+                      static_cast<double>(kPatinMax));
+        return false;
+    }
+    s_patin_x.store(x_rad_m, std::memory_order_relaxed);
+    s_patin_y.store(y_rad_m, std::memory_order_relaxed);
     return true;
 }
 

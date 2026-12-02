@@ -377,8 +377,20 @@ struct Metricas {
     double rms_real, max_real;                // real frente a la referencia
 };
 
+// Giro propio por patinaje (guía 13): el robot real gira real_x·vx + real_y·vy
+// rad/s de más al trasladarse, sin que lo vean las ruedas; el seguidor resta
+// comp_x·vx + comp_y·vy de su orden (compensateSlipYaw). Con golpe, además, las
+// juntas de las baldosas lo tuercen: ±golpe rad/s durante 150 ms cada 0,3 a
+// 0,6 m (como experimento_rumbo.cpp), lo que el modelo no explica.
+struct Patinaje {
+    double real_x = 0.0, real_y = 0.0;
+    float comp_x = 0.0f, comp_y = 0.0f;
+    double golpe = 0.0;
+    std::uint32_t semilla = 1u;  // de las juntas, aparte del ruido de la IMU
+};
+
 Metricas lazoCerrado(const RouteSpec& spec, float anticipo_s, int retardo_ms, double tau_s,
-                     double traccion_b = 1.0, float ki_theta = 2.0f)
+                     double traccion_b = 1.0, float ki_theta = 2.0f, const Patinaje& pat = Patinaje{})
 {
     OmniKinematics nominal, real;
     nominal.configure(geometria());
@@ -399,6 +411,12 @@ Metricas lazoCerrado(const RouteSpec& spec, float anticipo_s, int retardo_ms, do
     int idx = 0;
     double sx = 0, sy = 0, sth = 0, sreal = 0, max_pos = 0, max_real = 0;
     int n = 0;
+    double recorrido = 0, prox_junta = 0.3, junta_hasta = -1, junta_w = 0;
+    std::uint32_t lcg = pat.semilla;
+    auto azar_junta = [&lcg]() {
+        lcg = lcg * 1664525u + 1013904223u;
+        return static_cast<double>(lcg >> 8) / 16777216.0;
+    };
     const double T = tray.duration_s();
     const int fin = static_cast<int>((T + 1.0) * 1000.0);
     for (int ms = 0; ms <= fin; ms++) {
@@ -423,7 +441,7 @@ Metricas lazoCerrado(const RouteSpec& spec, float anticipo_s, int retardo_ms, do
             }
             TrajectoryPoint ref;
             tray.referenceAhead(f(t), anticipo_s, ref);
-            const BodyTwist cmd = seg.command(ref, est.pose);
+            const BodyTwist cmd = compensateSlipYaw(seg.command(ref, est.pose), pat.comp_x, pat.comp_y);
             WheelSpeeds ws;
             nominal.toWheels(cmd, ws);
             OmniKinematics::limitWheels(ws, 12.0f);
@@ -456,6 +474,16 @@ Metricas lazoCerrado(const RouteSpec& spec, float anticipo_s, int retardo_ms, do
         }
         BodyTwist b;
         real.toBody(wsr, b);
+        b.wz_rad_s += f(pat.real_x * b.vx_m_s + pat.real_y * b.vy_m_s);  // lo ve la IMU, no las ruedas
+        recorrido += std::hypot(b.vx_m_s, b.vy_m_s) * 0.001;
+        if (pat.golpe > 0 && recorrido >= prox_junta) {
+            junta_hasta = t + 0.15;
+            junta_w = (azar_junta() < 0.5 ? -1.0 : 1.0) * pat.golpe;
+            prox_junta = recorrido + 0.3 + 0.3 * azar_junta();
+        }
+        if (t < junta_hasta) {
+            b.wz_rad_s += f(junta_w);
+        }
         wz = b.wz_rad_s;
         x += (b.vx_m_s * std::cos(th) - b.vy_m_s * std::sin(th)) * 0.001;
         y += (b.vx_m_s * std::sin(th) + b.vy_m_s * std::cos(th)) * 0.001;
@@ -520,6 +548,92 @@ void pruebaLazoCerrado()
     }
 }
 
+// Giro propio por patinaje medido en la guía 13 (0,87·vx + 2,36·vy rad/s), con
+// ruedas de 100 + 150 ms y las ganancias del robot (k_theta 2, ki_theta 4): la
+// prealimentación (compensateSlipYaw) contra la parte integral sola, con el
+// modelo exacto y con un 30 % de error en los dos sentidos.
+void pruebaPatinaje()
+{
+    const float kx = 0.87f, ky = 2.36f;
+    struct Caso {
+        const char* nombre;
+        RouteSpec spec;
+    };
+    const Caso casos[] = {
+        {"recta 1,5 m a 0,3 m/s", recta(1.5f, 0.0f, 0.3f)},
+        {"recta de lado 1 m a 0,3 m/s", recta(1.0f, static_cast<float>(kPi / 2), 0.3f)},
+        {"círculo R 0,5 m a 0,3 m/s", circulo(0.5f, false, 1, 0.3f)},
+        {"ocho R 0,4 m a 0,25 m/s", ocho(0.4f, 1, 0.25f)},
+    };
+    for (const Caso& c : casos) {
+        Patinaje pat;
+        pat.real_x = kx;
+        pat.real_y = ky;
+        const Metricas libre = lazoCerrado(c.spec, 0.15f, 100, 0.15, 1.0, 4.0f, pat);
+        pat.comp_x = kx;
+        pat.comp_y = ky;
+        const Metricas con = lazoCerrado(c.spec, 0.15f, 100, 0.15, 1.0, 4.0f, pat);
+        pat.comp_x = 0.7f * kx;
+        pat.comp_y = 0.7f * ky;
+        const Metricas corta = lazoCerrado(c.spec, 0.15f, 100, 0.15, 1.0, 4.0f, pat);
+        pat.comp_x = 1.3f * kx;
+        pat.comp_y = 1.3f * ky;
+        const Metricas larga = lazoCerrado(c.spec, 0.15f, 100, 0.15, 1.0, 4.0f, pat);
+        const double g = 180 / kPi;
+        std::printf("patinaje, %s: RMS eθ sin compensar %.2f°, compensado %.2f° (modelo −30 %% %.2f°, +30 %% %.2f°); "
+                    "compensado RMS ex %.1f cm, ey %.1f cm, máx. %.1f cm\n",
+                    c.nombre, g * libre.rms_eth, g * con.rms_eth, g * corta.rms_eth, g * larga.rms_eth,
+                    100 * con.rms_ex, 100 * con.rms_ey, 100 * con.max_pos);
+        REVISAR(con.rms_eth < 0.5 * libre.rms_eth && con.rms_eth < 3 * kPi / 180,
+                "%s: la compensación baja a menos de la mitad el error de rumbo", c.nombre);
+        REVISAR(corta.rms_eth < libre.rms_eth && larga.rms_eth < libre.rms_eth,
+                "%s: con el modelo un 30 %% corto o largo, también lo baja", c.nombre);
+        REVISAR(con.rms_ex < 0.03 && con.rms_ey < 0.03 && con.max_pos < 0.08,
+                "%s: compensado, la posición cumple los valores objetivo del plan (6.6)", c.nombre);
+    }
+    // Con las juntas del piso (lo que el modelo no explica), lo que se puede
+    // esperar en el robot: cinco semillas por caso, el promedio del RMS. En la
+    // recta al frente, el patinaje mismo endereza el robot (si se tuerce, va un
+    // poco de lado y B lo devuelve) y la compensación le quita esa ayuda: queda
+    // algo peor. De lado, en el círculo y en el ocho, ese efecto lo tuerce más
+    // (yendo hacia atrás, sobre todo) y la compensación gana. Se revisa el total.
+    double t_libre = 0, t_con = 0;
+    for (const Caso& c : casos) {
+        double s_libre = 0, s_con = 0;
+        for (std::uint32_t semilla = 1; semilla <= 5; semilla++) {
+            Patinaje pat;
+            pat.real_x = kx;
+            pat.real_y = ky;
+            pat.golpe = 0.8;
+            pat.semilla = semilla;
+            s_semilla = 12345u;  // el mismo ruido de la IMU en las dos corridas
+            s_libre += lazoCerrado(c.spec, 0.15f, 100, 0.15, 1.0, 4.0f, pat).rms_eth;
+            pat.comp_x = kx;
+            pat.comp_y = ky;
+            s_semilla = 12345u;
+            s_con += lazoCerrado(c.spec, 0.15f, 100, 0.15, 1.0, 4.0f, pat).rms_eth;
+        }
+        std::printf("patinaje y juntas de 0,8 rad/s x 150 ms, %s: RMS eθ sin compensar %.2f°, compensado %.2f°\n",
+                    c.nombre, s_libre / 5 * 180 / kPi, s_con / 5 * 180 / kPi);
+        REVISAR(s_con / 5 < 7 * kPi / 180, "%s: con las juntas, compensado, lejos del aborto (30°)", c.nombre);
+        t_libre += s_libre;
+        t_con += s_con;
+    }
+    REVISAR(t_con < 0.8 * t_libre, "con las juntas del piso, la compensación baja el error de rumbo de las 4 rutas "
+            "(%.2f° frente a %.2f° en promedio)", t_con / 20 * 180 / kPi, t_libre / 20 * 180 / kPi);
+    // En un piso sin ese patinaje, compensarlo mete un giro del mismo tamaño
+    // que el que quita: por eso 'nav patinaje' lo cambia o lo apaga, y se mide
+    // en cada piso. Aun así, la ruta no se acerca al aborto (30 cm o 30°).
+    Patinaje solo_comp;
+    solo_comp.comp_x = kx;
+    solo_comp.comp_y = ky;
+    const Metricas m = lazoCerrado(circulo(0.5f, false, 1, 0.3f), 0.15f, 100, 0.15, 1.0, 4.0f, solo_comp);
+    std::printf("patinaje: compensando en un piso sin patinaje, círculo RMS eθ %.2f°, máx. %.1f cm\n",
+                m.rms_eth * 180 / kPi, 100 * m.max_pos);
+    REVISAR(m.rms_eth < 10 * kPi / 180 && m.max_pos < 0.08,
+            "compensar un patinaje que no hay deja el círculo lejos del aborto");
+}
+
 }  // namespace
 
 int main()
@@ -528,6 +642,7 @@ int main()
     pruebaEkf();
     pruebaRutas();
     pruebaLazoCerrado();
+    pruebaPatinaje();
     if (s_fallas) {
         std::printf("navegacion: %d de %d revisiones FALLARON\n", s_fallas, s_revisiones);
         return 1;

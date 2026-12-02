@@ -82,6 +82,15 @@ struct MotionLimits {
     float max_duty_pct{};  ///< Saturación de la orden al ESC.
 };
 
+/// (E2, P7) Giro que el robot hace solo al trasladarse, porque sus ruedas
+/// patinan (guía 13): yaw_per_m_x·vx + yaw_per_m_y·vy, en rad/s, con vx y vy
+/// del cuerpo en m/s. Las ruedas no lo ven y la IMU sí. La navegación lo resta
+/// de la orden de giro (prealimentación); en cero, no compensa nada.
+struct SlipYawModel {
+    float yaw_per_m_x{};  ///< rad/m al avanzar
+    float yaw_per_m_y{};  ///< rad/m al ir hacia la izquierda
+};
+
 struct RobotConfig {
     RobotVariant variant{RobotVariant::Unknown};
     PerWheel<EscPins> esc{};
@@ -98,6 +107,7 @@ struct RobotConfig {
     float battery_divider_ratio{};                  ///< V_batería / V_pin.
     WheelGeometry geometry{};
     MotionLimits limits{};
+    SlipYawModel slip_yaw{};
 };
 
 }  // namespace striker

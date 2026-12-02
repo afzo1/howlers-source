@@ -43,6 +43,12 @@ void nav_geometria(float *r_m, float *l_m, bool *ok);
  * Ruta (la consola lo pide en Idle). */
 bool nav_fijar_geometria(float r_m, float l_m, char *err, size_t cap);
 
+/* Giro por patinaje que T_nav resta de la orden (rad/s por m/s de vx y de vy;
+ * robot.cpp). Cambiarlo vale desde el ciclo siguiente, tambien en Teleop y
+ * Ruta; 0 0 lo apaga y al reiniciar vuelve el de robot.cpp. */
+void nav_patinaje(float *x_rad_m, float *y_rad_m);
+bool nav_fijar_patinaje(float x_rad_m, float y_rad_m, char *err, size_t cap);
+
 /* Valida una ruta y la deja lista para el proximo modo Ruta; da su duracion. */
 bool nav_preparar_ruta(ruta_t tipo, float a, float b, float v, float *duracion_s, char *err, size_t cap);
 

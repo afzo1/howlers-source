@@ -54,4 +54,16 @@ private:
     bool hay_prev_{false};
 };
 
+/// (E2, P7) Prealimentación del giro por patinaje (SlipYawModel, guía 13): si el
+/// robot gira solo yaw_per_m_x·vx + yaw_per_m_y·vy rad/s al trasladarse, la
+/// orden lleva ese giro restado y el giro real queda en el pedido. Lo que el
+/// modelo no explica lo corrige la parte integral del rumbo de PoseTracker.
+/// Con los dos coeficientes en cero devuelve la orden igual.
+inline BodyTwist compensateSlipYaw(const BodyTwist& cmd, float yaw_per_m_x, float yaw_per_m_y) noexcept
+{
+    BodyTwist out = cmd;
+    out.wz_rad_s -= yaw_per_m_x * cmd.vx_m_s + yaw_per_m_y * cmd.vy_m_s;
+    return out;
+}
+
 }  // namespace striker

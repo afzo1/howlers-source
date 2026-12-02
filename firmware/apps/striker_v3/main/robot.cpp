@@ -87,6 +87,12 @@ extern const RobotConfig kRobotElegido = {
                .max_body_rad_s = 2.0f,
                .max_accel_m_s2 = 0.5f,
                .max_duty_pct = static_cast<float>(kTechoEsc)},
+    // Giro propio al trasladarse (guía 13, D49): con los 1534 tramos de 0,1 s
+    // en movimiento de las corridas en el piso, el robot gira solo
+    // 0,87·vx + 2,36·vy rad/s (B entrega la mitad de su velocidad al ir de lado;
+    // docs/striker_v3/pruebas/2026-12-02_p6a_p6c_guia13.md). T_nav lo resta de
+    // la orden; 'nav patinaje' lo cambia en RAM y 'nav patinaje 0 0' lo apaga.
+    .slip_yaw = {.yaw_per_m_x = 0.87f, .yaw_per_m_y = 2.36f},
 };
 
 // Ganancias del PID de cada rueda del banco de autotuning

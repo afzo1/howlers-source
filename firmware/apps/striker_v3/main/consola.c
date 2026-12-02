@@ -1132,8 +1132,30 @@ static int cmd_nav(int argc, char **argv)
         printf("Pose, odometria y rumbo de la IMU en cero desde el siguiente ciclo de T_nav.\n");
         return 0;
     }
+    if ((argc == 2 || argc == 4) && strcmp(argv[1], "patinaje") == 0) {
+        float kx = 0.0f, ky = 0.0f;
+        if (argc == 4) {
+            char err[64];
+            if (!leer_real(argv[2], &kx) || !leer_real(argv[3], &ky)) {
+                printf("Uso: nav patinaje [<rad/m al avanzar> <rad/m hacia la izquierda>]   (0 0 la apaga)\n");
+                return 1;
+            }
+            if (!nav_fijar_patinaje(kx, ky, err, sizeof(err))) {
+                printf("No: %s\n", err);
+                return 1;
+            }
+        }
+        nav_patinaje(&kx, &ky);
+        printf("Compensacion del giro por patinaje: %+.2f*vx %+.2f*vy rad/s restado de la orden (%s)\n", (double)kx,
+               (double)ky, (kx == 0.0f && ky == 0.0f) ? "apagada" : "encendida");
+        if (argc == 4) {
+            printf("Vale desde el siguiente ciclo de T_nav y queda en RAM: al reiniciar vuelve la de robot.cpp.\n");
+        }
+        return 0;
+    }
     if (argc != 1) {
-        printf("Uso: nav [cero]   (estado del estimador y de la ultima ruta; 'cero' pone la pose en (0, 0, 0))\n");
+        printf("Uso: nav [cero | patinaje [<kx> <ky>]]   (estado del estimador y de la ultima ruta; 'cero' pone la "
+               "pose en (0, 0, 0); 'patinaje', la compensacion del giro al trasladarse)\n");
         return 1;
     }
     float r, l;
@@ -1144,6 +1166,10 @@ static int cmd_nav(int argc, char **argv)
     const float g = 57.29578f;
     printf("Geometria: r = %.2f cm, L = %.2f cm (%s)\n", (double)(100.0f * r), (double)(100.0f * l),
            geo_ok ? "valida" : "SIN MEDIR: geometria <r_cm> <L_cm>");
+    float kx, ky;
+    nav_patinaje(&kx, &ky);
+    printf("Compensacion del giro por patinaje: %+.2f*vx %+.2f*vy rad/s (%s; 'nav patinaje <kx> <ky>' la cambia)\n",
+           (double)kx, (double)ky, (kx == 0.0f && ky == 0.0f) ? "apagada" : "encendida");
     if (!i.hay) {
         printf("T_nav todavia no corrio.\n");
         return 0;
@@ -1707,7 +1733,9 @@ void consola_preparar(void)
         {.command = "volcar", .help = "Respuesta del ultimo escalon en CSV: volcar [paso_ms]", .func = cmd_volcar},
         {.command = "vel", .help = "Teleop por un tiempo (P6b): vel <vx m/s> <vy m/s> <w rad/s> [ms] [limite %]", .func = cmd_vel},
         {.command = "ruta", .help = "Ruta desde idle (P6b): ruta recta|circulo|ocho|cuadrado ... (sin nada, la ayuda)", .func = cmd_ruta},
-        {.command = "nav", .help = "Estimador y ultima ruta (P6b): nav [cero]", .func = cmd_nav},
+        {.command = "nav",
+         .help = "Estimador y ultima ruta (P6b): nav [cero]; compensacion del patinaje (P7): nav patinaje [<kx> <ky>]",
+         .func = cmd_nav},
         {.command = "volcar_ruta", .help = "Registro de la ultima ruta en CSV, a 50 Hz (P6b)", .func = cmd_volcar_ruta},
         {.command = "geometria", .help = "Radio de rueda y de la base (P6b): geometria [<r_cm> <L_cm>]", .func = cmd_geometria},
         {.command = "autotune",
