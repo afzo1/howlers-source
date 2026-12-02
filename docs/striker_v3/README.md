@@ -18,7 +18,7 @@ Este es el informe de la Entrega 1 que pide la *Guía de Proyecto para Estudiant
 | 2. Arquitectura por capas y diagrama de clases C/C++ | [02_arquitectura_capas.md](02_arquitectura_capas.md) | Hecho |
 | 3. Diseño FreeRTOS y tabla de tiempo real | [03_freertos_tiempo_real.md](03_freertos_tiempo_real.md) | Hecho |
 | 4. Mapa de memoria ESP32-S3 y diseño ULP | [04_memoria_ulp.md](04_memoria_ulp.md) | Hecho |
-| 5. Estrategia matemática y protocolo Web/UDP | — | **Se entrega después**: sus pruebas de ciclos de CPU (`float`, punto fijo, SIMD) se miden en el ESP32-S3 |
+| 5. Estrategia matemática y protocolo Web/UDP | Protocolo: [05_protocolo_udp.md](05_protocolo_udp.md) | Protocolo hecho (E2, P6a); las pruebas de ciclos de CPU (`float`, punto fijo, SIMD) se miden en el ESP32-S3 (P7) |
 
 Los hallazgos del bench de autotuning y de la suite de estimación que cambian el diseño están en la sección 2 ([2.4.5 y 2.4.6](02_arquitectura_capas.md#245-la-suite-de-estimación-lista-para-usar-salvo-la-memoria-del-ukf)).
 

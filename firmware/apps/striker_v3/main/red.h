@@ -31,7 +31,7 @@ typedef struct {
     uint32_t seq_reiniciado;   /* el seq volvio a empezar (se reinicio el script) */
     uint32_t invalidos;        /* JSON o campos no validos */
     uint32_t rechazados_ip;    /* de una IP distinta a la del filtro */
-    uint32_t sin_soporte;      /* tipos que llegan en paquetes siguientes (vel, ruta, autotune) */
+    uint32_t sin_soporte;      /* tipos sin soporte (desde P6a no queda ninguno) */
     uint32_t cola_llena;
     uint32_t acks;             /* respuestas enviadas */
     bool hay_seq;
@@ -62,3 +62,8 @@ bool red_rssi(int *rssi, int *canal);
 
 /* Escribe una IP (orden de red) como texto "a.b.c.d". */
 void red_ip_texto(uint32_t ip, char *buf, int cap);
+
+/* Ruta por puntos que llego por la red (P6a): T_net la guarda con una version
+ * (que viaja en comando_t.duracion_ms) y T_supervisor la copia. false si ya
+ * llego otra despues (la version no coincide). */
+bool red_puntos(uint32_t version, float pts[][4], int *n);

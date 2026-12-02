@@ -422,6 +422,7 @@ extern "C" void nav_ciclo(int64_t liberacion_us)
         tr.t_us = ahora;
         tr.modo = o.modo;
         tr.falla = o.falla;
+        tr.fin_ruta = s_fin;
         tr.pose[0] = est.pose.x_m;
         tr.pose[1] = est.pose.y_m;
         tr.pose[2] = est.pose.theta_rad;
@@ -456,6 +457,39 @@ extern "C" bool nav_fijar_geometria(float r_m, float l_m, char* err, size_t cap)
     s_geo_r_ped = r_m;
     s_geo_l_ped = l_m;
     s_geo_pedida.store(true, std::memory_order_release);
+    return true;
+}
+
+// Revisa la ruta con los limites del dominio y la deja en mb_ruta para T_nav.
+static bool cargar_ruta(const RouteSpec& s, float* duracion_s, char* err, size_t cap)
+{
+    float r, l;
+    bool ok;
+    nav_geometria(&r, &l, &ok);
+    if (!ok) {
+        std::snprintf(err, cap, "geometria sin medir: use 'geometria <r_cm> <L_cm>'");
+        return false;
+    }
+    if (s_prep.load(s, Pose2D{}) != Status::Ok) {
+        const RouteTrajectory::Limits& lim = s_prep.limits();
+        if (s.type == RouteType::Waypoints) {
+            std::snprintf(err, cap,
+                          "puntos no validos (el primero (0, 0, 0) en t = 0; t creciente; v <= %.2f m/s; giro <= %.1f "
+                          "rad/s; <= %.0f s)",
+                          static_cast<double>(lim.max_speed_m_s), static_cast<double>(lim.max_rate_rad_s),
+                          static_cast<double>(lim.max_duration_s));
+        } else {
+            std::snprintf(err, cap,
+                          "fuera de los limites (v <= %.2f m/s; recta <= %.1f m; radio %.2f-%.2f m; <= %u vueltas; "
+                          "<= %.0f s)",
+                          static_cast<double>(lim.max_speed_m_s), static_cast<double>(lim.max_length_m),
+                          static_cast<double>(lim.min_radius_m), static_cast<double>(lim.max_radius_m),
+                          static_cast<unsigned>(lim.max_laps), static_cast<double>(lim.max_duration_s));
+        }
+        return false;
+    }
+    *duracion_s = s_prep.duration_s();
+    xQueueOverwrite(mb_ruta, &s);
     return true;
 }
 
@@ -499,24 +533,28 @@ extern "C" bool nav_preparar_ruta(ruta_t tipo, float a, float b, float v, float*
         std::snprintf(err, cap, "ruta desconocida");
         return false;
     }
-    float r, l;
-    bool ok;
-    nav_geometria(&r, &l, &ok);
-    if (!ok) {
-        std::snprintf(err, cap, "geometria sin medir: use 'geometria <r_cm> <L_cm>'");
+    return cargar_ruta(s, duracion_s, err, cap);
+}
+
+extern "C" bool nav_preparar_puntos(const float (*pts)[4], int n, float* duracion_s, char* err, size_t cap)
+{
+    if (n < 2 || n > static_cast<int>(striker::kMaxWaypoints)) {
+        std::snprintf(err, cap, "de 2 a %u puntos", static_cast<unsigned>(striker::kMaxWaypoints));
         return false;
     }
-    if (s_prep.load(s, Pose2D{}) != Status::Ok) {
-        const RouteTrajectory::Limits& lim = s_prep.limits();
-        std::snprintf(err, cap, "fuera de los limites (v <= %.2f m/s; recta <= %.1f m; radio %.2f-%.2f m; <= %u vueltas; <= %.0f s)",
-                      static_cast<double>(lim.max_speed_m_s), static_cast<double>(lim.max_length_m),
-                      static_cast<double>(lim.min_radius_m), static_cast<double>(lim.max_radius_m),
-                      static_cast<unsigned>(lim.max_laps), static_cast<double>(lim.max_duration_s));
-        return false;
+    RouteSpec s;
+    s.type = RouteType::Waypoints;
+    s.num_waypoints = static_cast<std::uint8_t>(n);
+    for (int i = 0; i < n; i++) {
+        s.waypoints[static_cast<std::size_t>(i)] = Waypoint{pts[i][0], pts[i][1], pts[i][2], pts[i][3]};
     }
-    *duracion_s = s_prep.duration_s();
-    xQueueOverwrite(mb_ruta, &s);
-    return true;
+    return cargar_ruta(s, duracion_s, err, cap);
+}
+
+extern "C" const char* nav_fin_texto(std::uint8_t fin)
+{
+    static const char* const T[] = {"", "terminada", "error", "estimador", "sin_ruta", "giro"};
+    return (fin < sizeof(T) / sizeof(T[0])) ? T[fin] : "?";
 }
 
 extern "C" void nav_limites(float* v_max_m_s, float* w_max_rad_s)

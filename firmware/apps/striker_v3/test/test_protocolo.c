@@ -39,20 +39,122 @@ static void casos_validos(void)
     REVISAR(leer("{\"t\":\"modo\",\"m\":\"calibracion\"}", &m) == PROTO_OK);
     REVISAR(leer("{\"t\":\"parar\"}", &m) == PROTO_OK && m.tipo == MSG_PARAR);
     REVISAR(leer("{\"t\":\"rearmar\",\"seq\":7}", &m) == PROTO_OK && m.tipo == MSG_REARMAR && m.seq == 7);
-    /* Tipos que llegan en paquetes siguientes: se reconocen y se saltan sus campos. */
-    REVISAR(leer("{\"t\":\"vel\",\"vx\":0.2,\"vy\":0,\"w\":-1.5e-3}", &m) == PROTO_OK && m.tipo == MSG_VEL);
-    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"wp\",\"pts\":[[0,0,0,0],[1,0,0,4]]}", &m) == PROTO_OK &&
-            m.tipo == MSG_RUTA);
-    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"circulo\",\"R\":0.5,\"horario\":false,\"vueltas\":1,\"v\":0.3}", &m) ==
-            PROTO_OK);
-    REVISAR(leer("{\"t\":\"autotune\",\"ip\":\"192.168.1.10\",\"puerto\":8888}", &m) == PROTO_OK &&
-            m.tipo == MSG_AUTOTUNE);
     REVISAR(leer("{\"t\":\"hb\",\"x\":{\"a\":[1,2,{\"b\":null}],\"c\":true},\"d\":\"\\\"\\\\\\/\\n\"}", &m) ==
             PROTO_OK);
     REVISAR(leer("{\"t\":\"hb\",\"x\":[[[1]]]}", &m) == PROTO_OK);
     /* Ceros de relleno al final (algunos programas los agregan). */
     const char con_ceros[] = "{\"t\":\"hb\",\"seq\":2}\0\0";
     REVISAR(proto_parsear(con_ceros, sizeof(con_ceros) - 1, &m) == PROTO_OK && m.seq == 2);
+}
+
+/* P6a: vel, ruta y autotune con sus campos. */
+static void casos_p6a(void)
+{
+    mensaje_t m;
+    REVISAR(leer("{\"t\":\"vel\",\"vx\":0.2,\"vy\":0,\"w\":-1.5e-3,\"seq\":4}", &m) == PROTO_OK && m.tipo == MSG_VEL &&
+            fabsf(m.vx - 0.2f) < 1e-6f && m.vy == 0.0f && fabsf(m.w + 1.5e-3f) < 1e-8f && m.lim == PROTO_LIM_DEFECTO &&
+            m.seq == 4);
+    REVISAR(leer("{\"t\":\"vel\",\"vx\":-0.35,\"vy\":0.125,\"w\":2,\"lim\":75}", &m) == PROTO_OK && m.lim == 75 &&
+            fabsf(m.vx + 0.35f) < 1e-6f && fabsf(m.vy - 0.125f) < 1e-7f && m.w == 2.0f);
+    REVISAR(leer("{\"t\":\"vel\",\"vx\":1E-1,\"vy\":0.0000001,\"w\":0}", &m) == PROTO_OK && fabsf(m.vx - 0.1f) < 1e-7f &&
+            m.vy > 0.0f && m.vy < 2e-7f);
+    /* un campo de otro tipo se ignora, aunque este mal */
+    REVISAR(leer("{\"t\":\"hb\",\"vx\":\"a\",\"pts\":5}", &m) == PROTO_OK && m.tipo == MSG_LATIDO);
+
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"recta\",\"L\":1.5,\"rumbo\":0,\"v\":0.3}", &m) == PROTO_OK &&
+            m.tipo == MSG_RUTA && m.ruta == PROTO_RUTA_RECTA && fabsf(m.largo_m - 1.5f) < 1e-6f &&
+            m.rumbo_rad == 0.0f && fabsf(m.v_m_s - 0.3f) < 1e-6f && m.lim == PROTO_LIM_DEFECTO);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"recta\",\"L\":1,\"v\":0.2,\"lim\":40}", &m) == PROTO_OK &&
+            m.rumbo_rad == 0.0f && m.lim == 40);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"recta\",\"L\":1,\"v\":0.2,\"rumbo\":-1.5708}", &m) == PROTO_OK &&
+            fabsf(m.rumbo_rad + 1.5708f) < 1e-6f);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"circulo\",\"R\":0.5,\"horario\":false,\"vueltas\":1,\"v\":0.3}", &m) ==
+                PROTO_OK &&
+            m.ruta == PROTO_RUTA_CIRCULO && fabsf(m.radio_m - 0.5f) < 1e-6f && !m.horario && m.vueltas == 1);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"circulo\",\"R\":0.4,\"horario\":true,\"v\":0.2}", &m) == PROTO_OK &&
+            m.horario && m.vueltas == 1);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"ocho\",\"R\":0.4,\"vueltas\":2,\"v\":0.25,\"horario\":true}", &m) ==
+                PROTO_OK &&
+            m.ruta == PROTO_RUTA_OCHO && m.vueltas == 2 && !m.horario);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"wp\",\"pts\":[[0,0,0,0],[1,0,0,4]]}", &m) == PROTO_OK &&
+            m.ruta == PROTO_RUTA_PUNTOS && m.num_puntos == 2 && m.puntos[1][0] == 1.0f && m.puntos[1][3] == 4.0f);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"wp\",\"pts\":[[0,0,0,0],[0.5,0,0,3],[0.5,0.5,1.57,6],[0,0,0,10]],"
+                 "\"lim\":60}",
+                 &m) == PROTO_OK &&
+            m.num_puntos == 4 && fabsf(m.puntos[2][2] - 1.57f) < 1e-6f && m.lim == 60);
+    /* 20 puntos caben (y en menos de 512 B) */
+    char wp[PROTO_MAX_DATAGRAMA + 64];
+    int k = snprintf(wp, sizeof(wp), "{\"t\":\"ruta\",\"tipo\":\"wp\",\"pts\":[");
+    for (int i = 0; i < PROTO_MAX_PUNTOS; i++) {
+        k += snprintf(wp + k, sizeof(wp) - (size_t)k, "%s[%.2f,%.2f,0,%d]", i ? "," : "", 0.05 * i, 0.01 * i, 2 * i);
+    }
+    k += snprintf(wp + k, sizeof(wp) - (size_t)k, "]}");
+    REVISAR(k <= PROTO_MAX_DATAGRAMA && leer(wp, &m) == PROTO_OK && m.num_puntos == PROTO_MAX_PUNTOS &&
+            fabsf(m.puntos[19][0] - 0.95f) < 1e-6f && m.puntos[19][3] == 38.0f);
+
+    REVISAR(leer("{\"t\":\"autotune\",\"ip\":\"192.168.1.10\",\"puerto\":8888}", &m) == PROTO_OK &&
+            m.tipo == MSG_AUTOTUNE && m.ip == (192u | (168u << 8) | (1u << 16) | (10u << 24)) && m.puerto == 8888 &&
+            m.escala == 1.0f && m.lim == 0 && !m.solo_datos);
+    REVISAR(leer("{\"t\":\"autotune\",\"ip\":\"10.0.0.7\",\"escala\":0.7,\"lim\":40,\"solo_datos\":true}", &m) ==
+                PROTO_OK &&
+            m.puerto == 0 && fabsf(m.escala - 0.7f) < 1e-6f && m.lim == 40 && m.solo_datos);
+
+    /* Campos que faltan, de otra clase o fuera de rango: CAMPO y el nombre del campo. */
+    REVISAR(leer("{\"t\":\"vel\",\"vx\":0.2,\"vy\":0}", &m) == PROTO_ERR_CAMPO && strcmp(m.campo, "w") == 0);
+    REVISAR(leer("{\"t\":\"vel\",\"vx\":\"0.2\",\"vy\":0,\"w\":0}", &m) == PROTO_ERR_CAMPO && strcmp(m.campo, "vx") == 0);
+    REVISAR(leer("{\"t\":\"vel\",\"vx\":11,\"vy\":0,\"w\":0}", &m) == PROTO_ERR_CAMPO && strcmp(m.campo, "vx") == 0);
+    REVISAR(leer("{\"t\":\"vel\",\"vx\":1e999,\"vy\":0,\"w\":0}", &m) == PROTO_ERR_CAMPO && strcmp(m.campo, "vx") == 0);
+    REVISAR(leer("{\"t\":\"vel\",\"vx\":0,\"vy\":0,\"w\":0,\"vx\":0}", &m) == PROTO_ERR_CAMPO &&
+            strcmp(m.campo, "vx") == 0);
+    REVISAR(leer("{\"t\":\"vel\",\"vx\":0,\"vy\":0,\"w\":0,\"lim\":0}", &m) == PROTO_ERR_CAMPO &&
+            strcmp(m.campo, "lim") == 0);
+    REVISAR(leer("{\"t\":\"vel\",\"vx\":0,\"vy\":0,\"w\":0,\"lim\":50.5}", &m) == PROTO_ERR_CAMPO);
+    REVISAR(leer("{\"t\":\"vel\",\"vx\":0,\"vy\":0,\"w\":0,\"lim\":101}", &m) == PROTO_ERR_CAMPO);
+    REVISAR(leer("{\"t\":\"ruta\",\"L\":1,\"v\":0.2}", &m) == PROTO_ERR_CAMPO && strcmp(m.campo, "tipo") == 0);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"espiral\",\"L\":1,\"v\":0.2}", &m) == PROTO_ERR_CAMPO);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"recta\",\"v\":0.2}", &m) == PROTO_ERR_CAMPO && strcmp(m.campo, "L") == 0);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"recta\",\"L\":-1,\"v\":0.2}", &m) == PROTO_ERR_CAMPO);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"recta\",\"L\":1}", &m) == PROTO_ERR_CAMPO && strcmp(m.campo, "v") == 0);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"recta\",\"L\":1,\"v\":0}", &m) == PROTO_ERR_CAMPO);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"circulo\",\"L\":1,\"v\":0.2}", &m) == PROTO_ERR_CAMPO &&
+            strcmp(m.campo, "R") == 0);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"circulo\",\"R\":0.5,\"v\":0.2,\"horario\":1}", &m) == PROTO_ERR_CAMPO &&
+            strcmp(m.campo, "horario") == 0);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"ocho\",\"R\":0.5,\"v\":0.2,\"vueltas\":0}", &m) == PROTO_ERR_CAMPO &&
+            strcmp(m.campo, "vueltas") == 0);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"ocho\",\"R\":0.5,\"v\":0.2,\"vueltas\":1.5}", &m) == PROTO_ERR_CAMPO);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"wp\"}", &m) == PROTO_ERR_CAMPO && strcmp(m.campo, "pts") == 0);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"wp\",\"pts\":[]}", &m) == PROTO_ERR_CAMPO);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"wp\",\"pts\":[[0,0,0,0]]}", &m) == PROTO_ERR_CAMPO);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"wp\",\"pts\":[[0,0,0,0],[1,0,0]]}", &m) == PROTO_ERR_CAMPO);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"wp\",\"pts\":[[0,0,0,0],[1,0,0,4,5]]}", &m) == PROTO_ERR_CAMPO);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"wp\",\"pts\":[[0,0,0,0],[1,\"a\",0,4]]}", &m) == PROTO_ERR_CAMPO);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"wp\",\"pts\":[[0,0,0,0],[]]}", &m) == PROTO_ERR_CAMPO);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"wp\",\"pts\":[[0,0,0,0],5]}", &m) == PROTO_ERR_CAMPO);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"wp\",\"pts\":{\"a\":1}}", &m) == PROTO_ERR_CAMPO);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"wp\",\"pts\":[[0,0,0,0],[1,0,0,4]}", &m) == PROTO_ERR_JSON);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"wp\",\"pts\":[[0,0,0,0],[1,0,0,4],]}", &m) == PROTO_ERR_JSON);
+    REVISAR(leer("{\"t\":\"ruta\",\"tipo\":\"wp\",\"pts\":[[0,0,0,0],[1,0,0,]]}", &m) == PROTO_ERR_JSON);
+    k = snprintf(wp, sizeof(wp), "{\"t\":\"ruta\",\"tipo\":\"wp\",\"pts\":[");
+    for (int i = 0; i <= PROTO_MAX_PUNTOS; i++) {
+        k += snprintf(wp + k, sizeof(wp) - (size_t)k, "%s[0,0,0,%d]", i ? "," : "", i);
+    }
+    snprintf(wp + k, sizeof(wp) - (size_t)k, "]}");
+    REVISAR(leer(wp, &m) == PROTO_ERR_CAMPO && m.num_puntos == PROTO_MAX_PUNTOS); /* 21 puntos */
+    REVISAR(leer("{\"t\":\"autotune\",\"puerto\":8888}", &m) == PROTO_ERR_CAMPO && strcmp(m.campo, "ip") == 0);
+    REVISAR(leer("{\"t\":\"autotune\",\"ip\":\"192.168.1\"}", &m) == PROTO_ERR_CAMPO);
+    REVISAR(leer("{\"t\":\"autotune\",\"ip\":\"192.168.1.256\"}", &m) == PROTO_ERR_CAMPO);
+    REVISAR(leer("{\"t\":\"autotune\",\"ip\":\"192.168.1.10 \"}", &m) == PROTO_ERR_CAMPO);
+    REVISAR(leer("{\"t\":\"autotune\",\"ip\":\"0.0.0.0\"}", &m) == PROTO_ERR_CAMPO);
+    REVISAR(leer("{\"t\":\"autotune\",\"ip\":\"1.2.3.4.5\"}", &m) == PROTO_ERR_CAMPO);
+    REVISAR(leer("{\"t\":\"autotune\",\"ip\":\"0192.1.1.1\"}", &m) == PROTO_ERR_CAMPO);
+    REVISAR(leer("{\"t\":\"autotune\",\"ip\":\"192.168.1.10\",\"puerto\":0}", &m) == PROTO_ERR_CAMPO &&
+            strcmp(m.campo, "puerto") == 0);
+    REVISAR(leer("{\"t\":\"autotune\",\"ip\":\"192.168.1.10\",\"puerto\":65536}", &m) == PROTO_ERR_CAMPO);
+    REVISAR(leer("{\"t\":\"autotune\",\"ip\":\"192.168.1.10\",\"escala\":0}", &m) == PROTO_ERR_CAMPO &&
+            strcmp(m.campo, "escala") == 0);
+    REVISAR(leer("{\"t\":\"autotune\",\"ip\":\"192.168.1.10\",\"solo_datos\":\"si\"}", &m) == PROTO_ERR_CAMPO &&
+            strcmp(m.campo, "solo_datos") == 0);
 }
 
 static void casos_invalidos(void)
@@ -123,14 +225,14 @@ static void casos_respuestas(void)
     REVISAR(n >= (int)sizeof(corto) && strlen(corto) == sizeof(corto) - 1);
 
     float pose[6] = {0.41f, 0.02f, 0.01f, 0.42f, 0.0f, NAN};
-    n = proto_tel(out, sizeof(out), 123456, "ruta", "", pose);
+    n = proto_tel(out, sizeof(out), 123456, "ruta", "", "", pose);
     REVISAR(n > 0 && strcmp(out, "{\"t\":\"tel\",\"ms\":123456,\"modo\":\"ruta\",\"x\":0.410,\"y\":0.020,\"th\":0.010,"
-                                 "\"xr\":0.420,\"yr\":0.000,\"thr\":0.000,\"falla\":\"\"}") == 0);
+                                 "\"xr\":0.420,\"yr\":0.000,\"thr\":0.000,\"falla\":\"\",\"fin\":\"\"}") == 0);
     /* La telemetria es JSON valido para el mismo lector (su tipo no es una orden). */
     REVISAR(proto_parsear(out, (size_t)n, &m) == PROTO_ERR_TIPO);
     float ceros[6] = {0};
-    n = proto_tel(out, sizeof(out), 4294967295u, "calibracion", "desborde_ctrl", ceros);
-    REVISAR(n > 0 && n < 200);
+    n = proto_tel(out, sizeof(out), 4294967295u, "calibracion", "desborde_ctrl", "estimador", ceros);
+    REVISAR(n > 0 && n < 220 && strstr(out, "\"fin\":\"estimador\"}") != NULL);
 }
 
 /* Datagramas al azar: sobre todo caracteres de JSON, para llegar lejos en el lector. */
@@ -141,6 +243,8 @@ static void casos_azar(void)
         "{\"t\":\"hb\",\"seq\":81}",
         "{\"t\":\"modo\",\"m\":\"teleop\",\"seq\":5}",
         "{\"t\":\"ruta\",\"tipo\":\"wp\",\"pts\":[[0,0,0,0],[1,0,0,4]]}",
+        "{\"t\":\"vel\",\"vx\":0.2,\"vy\":-1e-2,\"w\":0.5,\"lim\":50}",
+        "{\"t\":\"autotune\",\"ip\":\"192.168.1.10\",\"escala\":0.7}",
     };
     char buf[PROTO_MAX_DATAGRAMA + 8];
     mensaje_t m;
@@ -153,7 +257,7 @@ static void casos_azar(void)
                 buf[k] = (rand() % 4 == 0) ? (char)(rand() % 256) : alfabeto[rand() % (int)(sizeof(alfabeto) - 1)];
             }
         } else {
-            const char *s = semillas[rand() % 3];
+            const char *s = semillas[rand() % 5];
             largo = strlen(s);
             memcpy(buf, s, largo);
             int cambios = 1 + rand() % 3;
@@ -166,13 +270,15 @@ static void casos_azar(void)
         if (e == PROTO_OK) {
             REVISAR(m.tipo != MSG_DESCONOCIDO);
         }
-        REVISAR(strlen(m.modo) < sizeof(m.modo));
+        REVISAR(strlen(m.modo) < sizeof(m.modo) && strlen(m.campo) < sizeof(m.campo));
+        REVISAR(m.num_puntos >= 0 && m.num_puntos <= PROTO_MAX_PUNTOS);
     }
 }
 
 int main(void)
 {
     casos_validos();
+    casos_p6a();
     casos_invalidos();
     casos_respuestas();
     casos_azar();

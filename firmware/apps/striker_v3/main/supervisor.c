@@ -50,6 +50,7 @@
 #include "motores.h"
 #include "nav.h"
 #include "primitivas.h"
+#include "protocolo.h"
 #include "red.h"
 #include "supervisor.h"
 #include "tareas.h"
@@ -110,6 +111,18 @@ static int64_t s_medida_hasta_us;
 static bool s_prueba_escalon;       /* la orden activa es un escalon de velocidad (P5a) */
 static bool s_prueba_autotune;      /* la orden activa es una pasada del autotuning (P5b) */
 static bool s_prueba_nav;           /* la orden activa es de Teleop o Ruta (P6b) */
+/* Teleop por la red (P6a): cada 'vel' de la PC vale VEL_RED_VIGENCIA_MS y
+ * corre el fin de la orden de motor a VEL_RED_ORDEN_MS desde ahora. */
+#define VEL_RED_VIGENCIA_MS 250
+#define VEL_RED_ORDEN_MS    1000
+#define VEL_RED_SOLTAR_US   500000 /* tras un corte: 0,5 s sin 'vel' (o un 'vel' en cero) */
+static bool s_teleop_red;           /* la orden nav activa es una teleop de la red */
+static bool s_teleop_red_bloqueada; /* se corto (atasco, parar, enlace...): hasta que la PC suelte los mandos */
+static int s_teleop_red_lim;
+static uint32_t s_teleop_red_vel;   /* 'vel' recibidos en la sesion */
+static int64_t s_teleop_red_t0_us;
+static int64_t s_t_vel_red_us;      /* ultimo 'vel' de la red */
+static int64_t s_t_rechazo_vel_us;  /* para escribir a lo sumo un rechazo por segundo */
 static bool s_ruta_activa;          /* se espera el fin de una ruta de T_nav (P6b) */
 static uint16_t s_ruta_seq;         /* ruta_seq de T_nav al pedirla */
 static int64_t s_ruta_t0_us;
@@ -450,6 +463,15 @@ static void cerrar_prueba(int64_t ahora, const char *texto)
     if (era_autotune) {
         fin_de_pasada(ahora, motivo_fin);
     }
+    if (era_nav && s_teleop_red) {
+        s_teleop_red = false;
+        /* Solo el fin normal (la PC dejo de mandar 'vel') deja abrir otra
+         * sesion enseguida; tras un corte, la PC debe soltar los mandos. */
+        s_teleop_red_bloqueada = (motivo_fin != PM_FIN_TIEMPO);
+        sup_log(ahora, "  teleop de la red: %lu 'vel' en %.1f s%s", (unsigned long)s_teleop_red_vel,
+                (double)(ahora - s_teleop_red_t0_us) / 1e6,
+                s_teleop_red_bloqueada ? "; la siguiente espera a que la PC suelte los mandos" : "");
+    }
 }
 
 /* Cambia el modo y lo publica. Orden pensado para la seguridad: al salir de
@@ -659,12 +681,14 @@ static void probar_motor(const comando_t *c, int64_t ahora)
 
 static uint32_t s_nav_ordenes;
 
-static uint32_t escribir_orden_nav(uint32_t duracion_ms, int limite)
+/* prolongar (P6a): no es una orden nueva; corre el fin de la activa. */
+static uint32_t escribir_orden_nav(uint32_t duracion_ms, int limite, bool prolongar)
 {
     orden_motor_t o = {
         .seq = ++s_seq_buzon_motor,
         .duracion_ms = duracion_ms,
         .tipo = ORDEN_NAV,
+        .prolongar = prolongar ? 1 : 0,
         .limite_pct = (float)limite, /* T_ctrl lo recorta al techo de menuconfig */
     };
     xQueueOverwrite(mb_motor_test, &o);
@@ -698,12 +722,9 @@ static void seguir_orden_nav(uint32_t seq, uint32_t duracion_ms, int64_t ahora)
     s_prueba_fin_us = ahora + (int64_t)duracion_ms * 1000;
 }
 
-/* Revisiones comunes de 'vel' y 'ruta'. */
+/* Revisiones comunes de 'vel' y 'ruta' (consola o red). */
 static const char *motivo_nav(const comando_t *c, int lim)
 {
-    if (c->origen != ORIGEN_CONSOLA) {
-        return "solo desde la consola";
-    }
     if (!motores_hay_robot()) {
         return "sin robot: elija Striker 1 en menuconfig";
     }
@@ -713,14 +734,106 @@ static const char *motivo_nav(const comando_t *c, int lim)
     if (s_prueba_activa && !s_prueba_nav) {
         return "hay otra orden en curso";
     }
+    if (c->origen == ORIGEN_CONSOLA && s_teleop_red) {
+        return "la PC esta teleoperando el robot";
+    }
     if (lim < 10 || lim > motores_limite_autotune_pct()) {
         return "limite de potencia fuera de rango (10 al techo de menuconfig)";
     }
     return NULL;
 }
 
+/* 'vel' de la PC (P6a). La primera abre una sesion de teleop con una orden de
+ * motor de 1 s; cada una de las siguientes publica la velocidad (vale 250 ms)
+ * y corre el fin de esa orden a 1 s desde ahora, sin reiniciar los PID. Si la
+ * PC deja de mandar 'vel', el robot frena a los 250 ms y vuelve a Idle al
+ * segundo. Despues de un corte (atasco, parar, enlace o falla), la sesion
+ * siguiente espera a que la PC suelte los mandos: 0,5 s sin 'vel' o un 'vel'
+ * en cero. */
+static void pedir_vel_red(const comando_t *c, int64_t ahora)
+{
+    const float vx = c->f[0];
+    const float vy = c->f[1];
+    const float w = c->f[2];
+    const bool cero = (vx == 0.0f && vy == 0.0f && w == 0.0f);
+    const int64_t pausa = ahora - s_t_vel_red_us;
+    s_t_vel_red_us = ahora;
+    if (s_teleop_red_bloqueada && (cero || pausa >= VEL_RED_SOLTAR_US)) {
+        s_teleop_red_bloqueada = false;
+    }
+    float r, l, vmax, wmax;
+    bool geo_ok;
+    nav_geometria(&r, &l, &geo_ok);
+    nav_limites(&vmax, &wmax);
+    const char *motivo = NULL;
+    if (s_teleop_red) {
+        if (s_modo != MODO_TELEOP) {
+            motivo = "la teleoperacion ya termino"; /* no deberia pasar: al salir de Teleop se cierra */
+        }
+    } else {
+        motivo = motivo_nav(c, c->valor);
+        if (motivo == NULL) {
+            if (s_teleop_red_bloqueada) {
+                motivo = "suelte los mandos: la teleoperacion anterior se corto";
+            } else if (s_prueba_nav) {
+                motivo = "hay una orden de la consola en curso";
+            } else if (s_modo != MODO_IDLE && s_modo != MODO_TELEOP) {
+                motivo = "solo desde idle o teleop";
+            } else if (!geo_ok) {
+                motivo = "geometria sin medir: use 'geometria <r_cm> <L_cm>' en la consola";
+            }
+        }
+    }
+    if (motivo == NULL && (!(sqrtf(vx * vx + vy * vy) <= vmax) || !(fabsf(w) <= wmax))) {
+        motivo = "velocidad fuera de rango";
+    }
+    if (motivo == NULL && !s_teleop_red && cero) {
+        responder(c, true, ""); /* en cero no se abre una sesion: no hay nada que mover */
+        return;
+    }
+    if (motivo == NULL && !s_teleop_red && s_modo != MODO_TELEOP) {
+        guardas_t g = guardas(ahora);
+        const char *m = modos_motivo(s_modo, EV_CMD_TELEOP, &g);
+        if (aplicar(EV_CMD_TELEOP, FALLA_NINGUNA, ahora) != MODO_TELEOP) {
+            motivo = m ? m : "no permitido";
+        }
+    }
+    if (motivo != NULL) {
+        if (ahora - s_t_rechazo_vel_us >= 1000000) {
+            s_t_rechazo_vel_us = ahora;
+            sup_log(ahora, "PC pide vel: rechazado (%s); sigue en %s", motivo, modos_nombre(s_modo));
+        }
+        responder(c, false, motivo);
+        return;
+    }
+    publicar_vel(vx, vy, w, VEL_RED_VIGENCIA_MS, ahora);
+    if (!s_teleop_red) {
+        seguir_orden_nav(escribir_orden_nav(VEL_RED_ORDEN_MS, c->valor, false), VEL_RED_ORDEN_MS, ahora);
+        s_teleop_red = true;
+        s_teleop_red_lim = c->valor;
+        s_teleop_red_vel = 1;
+        s_teleop_red_t0_us = ahora;
+        sup_log(ahora, "PC: teleop %lu por la red (salida hasta %d %%): cada 'vel' vale %d ms; sin 'vel' por %d ms, idle",
+                (unsigned long)s_nav_ordenes, c->valor, VEL_RED_VIGENCIA_MS, VEL_RED_ORDEN_MS);
+    } else {
+        s_teleop_red_vel++;
+        /* Solo cuando T_ctrl ya tomo la orden de la sesion: si la
+         * prolongacion llegara antes, T_ctrl la descartaria (no habria orden
+         * activa) y la sesion no empezaria. */
+        if (motores_orden_activa() == s_prueba_seq) {
+            escribir_orden_nav(VEL_RED_ORDEN_MS, s_teleop_red_lim, true);
+            s_prueba_fin_us = ahora + (int64_t)VEL_RED_ORDEN_MS * 1000;
+        }
+    }
+    responder(c, true, "");
+}
+
 static void pedir_vel(const comando_t *c, int64_t ahora)
 {
+    if (c->origen == ORIGEN_RED) {
+        pedir_vel_red(c, ahora);
+        return;
+    }
     const float vx = c->f[0];
     const float vy = c->f[1];
     const float w = c->f[2];
@@ -756,7 +869,7 @@ static void pedir_vel(const comando_t *c, int64_t ahora)
     }
     publicar_vel(vx, vy, w, ms, ahora);
     const uint32_t dur = ms + VEL_FRENADO_MS;
-    seguir_orden_nav(escribir_orden_nav(dur, lim), dur, ahora);
+    seguir_orden_nav(escribir_orden_nav(dur, lim, false), dur, ahora);
     sup_log(ahora, "consola: teleop %lu: vx %+.2f m/s, vy %+.2f m/s, w %+.2f rad/s durante %lu ms (salida hasta %d %%); "
                    "luego idle",
             (unsigned long)s_nav_ordenes, (double)vx, (double)vy, (double)w, (unsigned long)ms, lim);
@@ -775,6 +888,8 @@ static const char *nombre_ruta(int t)
         return "ocho";
     case RUTA_CUADRADO:
         return "cuadrado";
+    case RUTA_PUNTOS:
+        return "por puntos";
     default:
         return "?";
     }
@@ -782,14 +897,24 @@ static const char *nombre_ruta(int t)
 
 static void pedir_ruta(const comando_t *c, int64_t ahora)
 {
+    static float pts[PROTO_MAX_PUNTOS][4]; /* solo T_supervisor */
+    const char *quien = (c->origen == ORIGEN_RED) ? "PC" : "consola";
     const int lim = c->valor;
     char err[160] = "";
     float dur = 0.0f;
+    int n = 0;
     const char *motivo = motivo_nav(c, lim);
     if (motivo == NULL && s_modo != MODO_IDLE) {
         motivo = "solo desde idle";
     }
-    if (motivo == NULL && !nav_preparar_ruta((ruta_t)c->arg, c->f[0], c->f[1], c->f[2], &dur, err, sizeof(err))) {
+    if (motivo == NULL && c->arg == RUTA_PUNTOS) {
+        if (c->origen != ORIGEN_RED || !red_puntos(c->duracion_ms, pts, &n)) {
+            motivo = "llego otra ruta por puntos antes de empezar esta";
+        } else if (!nav_preparar_puntos((const float (*)[4])pts, n, &dur, err, sizeof(err))) {
+            motivo = err;
+        }
+    } else if (motivo == NULL &&
+               !nav_preparar_ruta((ruta_t)c->arg, c->f[0], c->f[1], c->f[2], &dur, err, sizeof(err))) {
         motivo = err;
     }
     if (motivo == NULL) {
@@ -807,14 +932,21 @@ static void pedir_ruta(const comando_t *c, int64_t ahora)
         }
     }
     if (motivo != NULL) {
-        sup_log(ahora, "consola pide ruta %s: rechazado (%s); sigue en %s", nombre_ruta(c->arg), motivo,
+        sup_log(ahora, "%s pide ruta %s: rechazado (%s); sigue en %s", quien, nombre_ruta(c->arg), motivo,
                 modos_nombre(s_modo));
+        responder(c, false, motivo);
         return;
     }
     const uint32_t ms = (uint32_t)(dur * 1000.0f) + RUTA_MARGEN_MS;
-    seguir_orden_nav(escribir_orden_nav(ms, lim), ms, ahora);
-    sup_log(ahora, "consola: ruta %s de %.1f s a %.2f m/s (salida hasta %d %%); la pose empieza en (0, 0, 0)",
-            nombre_ruta(c->arg), (double)dur, (double)c->f[2], lim);
+    seguir_orden_nav(escribir_orden_nav(ms, lim, false), ms, ahora);
+    if (c->arg == RUTA_PUNTOS) {
+        sup_log(ahora, "%s: ruta por puntos (%d) de %.1f s (salida hasta %d %%); la pose empieza en (0, 0, 0)", quien,
+                n, (double)dur, lim);
+    } else {
+        sup_log(ahora, "%s: ruta %s de %.1f s a %.2f m/s (salida hasta %d %%); la pose empieza en (0, 0, 0)", quien,
+                nombre_ruta(c->arg), (double)dur, (double)c->f[2], lim);
+    }
+    responder(c, true, "");
 }
 
 /* Fin de la ruta que avisa T_nav (o que no la empezo): resultado y a Idle. */
@@ -1043,6 +1175,10 @@ static void revisar_prueba(int64_t ahora)
         s_prueba_escalon = false;
         s_prueba_autotune = false;
         s_prueba_nav = false;
+        if (s_teleop_red) {
+            s_teleop_red = false;
+            s_teleop_red_bloqueada = true;
+        }
         if (modos_armado(s_modo)) {
             motores_desarmar();
             modo_t antes = s_modo;
@@ -1256,7 +1392,8 @@ static void pedir_autotune(const comando_t *c, int64_t ahora)
     s_at.sesion++;
     s_at.pasada = 1;
     s_at.ip = c->ip_servidor;
-    s_at.puerto = (uint16_t)CONFIG_STRIKER_AUTOTUNE_PUERTO;
+    /* puerto: el que mando la PC (P6a) o el de menuconfig */
+    s_at.puerto = (c->duracion_ms != 0) ? (uint16_t)c->duracion_ms : (uint16_t)CONFIG_STRIKER_AUTOTUNE_PUERTO;
     s_at.escala = escala;
     s_at.limite = limite;
     s_at.solo_datos = (c->arg == 1);

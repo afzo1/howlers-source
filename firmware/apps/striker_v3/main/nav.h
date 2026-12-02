@@ -46,6 +46,13 @@ bool nav_fijar_geometria(float r_m, float l_m, char *err, size_t cap);
 /* Valida una ruta y la deja lista para el proximo modo Ruta; da su duracion. */
 bool nav_preparar_ruta(ruta_t tipo, float a, float b, float v, float *duracion_s, char *err, size_t cap);
 
+/* Ruta por puntos (P6a, de la red): n puntos (x, y, theta, t), el primero en
+ * (0, 0, 0) con t = 0. Igual que nav_preparar_ruta. */
+bool nav_preparar_puntos(const float (*pts)[4], int n, float *duracion_s, char *err, size_t cap);
+
+/* Texto corto del fin de una ruta para la telemetria ("" si no hay). */
+const char *nav_fin_texto(uint8_t fin);
+
 /* Velocidades maximas del cuerpo (RobotConfig). */
 void nav_limites(float *v_max_m_s, float *w_max_rad_s);
 

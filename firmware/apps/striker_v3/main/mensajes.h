@@ -37,27 +37,33 @@ typedef enum {
                            rad/s, duracion_ms */
     CMD_GANANCIAS,      /* solo consola (P5a): ganancias del PID de una rueda;
                            arg = rueda (1..3) y f = Kp, Ki, Kd, o arg = 0: las del banco */
-    CMD_AUTOTUNE,       /* consola (P5b): sesion de autotuning con el servidor;
-                           ip_servidor (orden de la red), f[0] = escala de la
-                           trayectoria, arg = 1: solo datos (una pasada, sin
-                           pedir ganancias, para data_logger_server.py) */
+    CMD_AUTOTUNE,       /* consola (P5b) o red (P6a): sesion de autotuning con el
+                           servidor; ip_servidor (orden de la red), f[0] = escala
+                           de la trayectoria, f[1] = limite (0 = el de siempre),
+                           arg = 1: solo datos (una pasada, sin pedir ganancias,
+                           para data_logger_server.py), duracion_ms = puerto del
+                           servidor (0 = el de menuconfig) */
     CMD_AUTOTUNE_EVENTO, /* de T_autotune (P5b): arg = at_evento_t, seq = sesion,
                             valor = codigo del error */
     CMD_VEL,            /* consola (P6b): teleoperacion por un tiempo; f = vx, vy
                            (m/s) y w (rad/s) del cuerpo, duracion_ms y valor =
-                           limite de potencia en % */
-    CMD_RUTA,           /* consola (P6b): una ruta; arg = ruta_t, f[0] = largo o
-                           radio (m), f[1] = rumbo (rad) de la recta o vueltas,
-                           f[2] = velocidad (m/s), valor = limite en % */
+                           limite de potencia en %. Red (P6a): lo mismo sin
+                           duracion; cada 'vel' vale 250 ms (ver supervisor.c) */
+    CMD_RUTA,           /* consola (P6b) o red (P6a): una ruta; arg = ruta_t, f[0] =
+                           largo o radio (m), f[1] = rumbo (rad) de la recta o
+                           vueltas, f[2] = velocidad (m/s), valor = limite en %;
+                           RUTA_PUNTOS: duracion_ms = version de los puntos que
+                           guardo T_net (red_puntos) */
 } tipo_cmd_t;
 
-/* Rutas que se piden por consola (P6b). */
+/* Rutas que se piden por consola (P6b) o por la red (P6a). */
 typedef enum {
     RUTA_RECTA = 1,
     RUTA_CIRCULO_ANTIHORARIO,
     RUTA_CIRCULO_HORARIO,
     RUTA_OCHO,
     RUTA_CUADRADO, /* por puntos: lado f[0] a la velocidad f[2], hacia la izquierda */
+    RUTA_PUNTOS,   /* red (P6a): los puntos (x, y, theta, t) que guardo T_net */
 } ruta_t;
 
 /* Simulaciones. "sensores" solo sin robot (segunda placa, como en P3b): con
@@ -142,7 +148,11 @@ typedef struct {
     uint32_t duracion_ms; /* 0 = cancelar lo que haya */
     uint8_t tipo;         /* tipo_orden_t */
     uint8_t rueda;        /* ORDEN_VELOCIDAD: 0 = R, 1 = L, 2 = B */
-    uint16_t reservado;
+    uint8_t prolongar;    /* ORDEN_NAV (P6a, teleop por la red): 1 = no es una orden
+                             nueva; si hay una ORDEN_NAV activa, solo corre su fin a
+                             duracion_ms desde ahora (sin reiniciar los PID); si no
+                             hay ninguna, se descarta */
+    uint8_t reservado;
     float consigna_rad_s; /* ORDEN_VELOCIDAD; 0 = cancelar, como pct en 0 */
     float limite_pct;     /* ORDEN_VELOCIDAD: la salida del PID queda entre 0 y
                              +limite (consigna positiva) o entre -limite y 0 */
@@ -152,9 +162,10 @@ typedef struct {
  * estimador llega con P6b. */
 typedef struct {
     int64_t t_us;
-    uint8_t modo;  /* modo_t */
-    uint8_t falla; /* falla_t */
-    uint16_t reservado;
+    uint8_t modo;     /* modo_t */
+    uint8_t falla;    /* falla_t */
+    uint8_t fin_ruta; /* nav_fin_t de la ultima ruta (P6a) */
+    uint8_t reservado;
     float pose[6]; /* x, y, theta, x_ref, y_ref, theta_ref (m y rad) */
 } trama_tel_t;
 

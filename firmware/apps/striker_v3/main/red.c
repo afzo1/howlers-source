@@ -3,7 +3,8 @@
  *
  *   T_net (prioridad 15): arranca el WiFi en modo estacion, sin ahorro de
  *     energia, y escucha UDP en el puerto 12345. Valida cada datagrama y pasa
- *     latidos y ordenes a T_supervisor por la cola q_cmd. No decide nada.
+ *     latidos y ordenes (P6a: tambien vel, ruta y autotune) a T_supervisor por
+ *     la cola q_cmd. No decide nada.
  *   T_telemetry (prioridad 12): recibe las tramas de T_nav por el message
  *     buffer mbuf_telemetry y las envia a la PC (puerto 12346), a 50 Hz.
  *
@@ -28,6 +29,7 @@
 
 #include "medicion.h"
 #include "modos.h"
+#include "nav.h"
 #include "primitivas.h"
 #include "protocolo.h"
 #include "red.h"
@@ -42,6 +44,11 @@ static estado_red_t s_red;
 static uint32_t s_avisos; /* lo que T_net debe imprimir (el manejador de eventos no imprime) */
 static int s_sock = -1;   /* puerto de ordenes: lo lee T_net; T_supervisor responde por el */
 static int s_sock_tel = -1;
+
+/* Ruta por puntos (P6a): la escribe T_net y la lee T_supervisor, con s_mux. */
+static float s_puntos[PROTO_MAX_PUNTOS][4];
+static int s_num_puntos;
+static uint32_t s_ver_puntos;
 
 /* ---------------------------------------------------------------------- */
 
@@ -245,6 +252,29 @@ static void contar_latido(const mensaje_t *m, int64_t t)
     taskEXIT_CRITICAL(&s_mux);
 }
 
+bool red_puntos(uint32_t version, float pts[][4], int *n)
+{
+    bool ok;
+    taskENTER_CRITICAL(&s_mux);
+    ok = (version == s_ver_puntos);
+    if (ok) {
+        memcpy(pts, s_puntos, sizeof(s_puntos));
+        *n = s_num_puntos;
+    }
+    taskEXIT_CRITICAL(&s_mux);
+    return ok;
+}
+
+static uint32_t guardar_puntos(const mensaje_t *m)
+{
+    taskENTER_CRITICAL(&s_mux);
+    memcpy(s_puntos, m->puntos, sizeof(s_puntos));
+    s_num_puntos = m->num_puntos;
+    uint32_t v = ++s_ver_puntos;
+    taskEXIT_CRITICAL(&s_mux);
+    return v;
+}
+
 static void procesar_datagrama(const char *datos, size_t largo, const struct sockaddr_in *rem, int64_t t)
 {
     taskENTER_CRITICAL(&s_mux);
@@ -259,13 +289,19 @@ static void procesar_datagrama(const char *datos, size_t largo, const struct soc
         return; /* de otro equipo: ni se responde */
     }
 
-    mensaje_t m;
+    static mensaje_t m; /* ~420 B: fuera de la pila; solo la usa T_net */
     proto_err_t err = proto_parsear(datos, largo, &m);
     if (err != PROTO_OK) {
         taskENTER_CRITICAL(&s_mux);
         s_red.invalidos++;
         taskEXIT_CRITICAL(&s_mux);
-        enviar_ack(rem, m.con_seq, m.seq, false, proto_error_texto(err));
+        char txt[64];
+        if (err == PROTO_ERR_CAMPO && m.campo[0] != '\0') {
+            snprintf(txt, sizeof(txt), "campo no valido: %s", m.campo);
+        } else {
+            snprintf(txt, sizeof(txt), "%s", proto_error_texto(err));
+        }
+        enviar_ack(rem, m.con_seq, m.seq, false, txt);
         return;
     }
 
@@ -300,6 +336,46 @@ static void procesar_datagrama(const char *datos, size_t largo, const struct soc
         break;
     case MSG_REARMAR:
         c.tipo = CMD_REARMAR;
+        break;
+    case MSG_VEL: /* P6a: sin duracion; cada 'vel' vale 250 ms */
+        c.tipo = CMD_VEL;
+        c.f[0] = m.vx;
+        c.f[1] = m.vy;
+        c.f[2] = m.w;
+        c.valor = (int16_t)m.lim;
+        break;
+    case MSG_RUTA:
+        c.tipo = CMD_RUTA;
+        c.valor = (int16_t)m.lim;
+        switch (m.ruta) {
+        case PROTO_RUTA_RECTA:
+            c.arg = RUTA_RECTA;
+            c.f[0] = m.largo_m;
+            c.f[1] = m.rumbo_rad;
+            c.f[2] = m.v_m_s;
+            break;
+        case PROTO_RUTA_CIRCULO:
+        case PROTO_RUTA_OCHO:
+            c.arg = (m.ruta == PROTO_RUTA_OCHO) ? RUTA_OCHO
+                    : m.horario                 ? RUTA_CIRCULO_HORARIO
+                                                : RUTA_CIRCULO_ANTIHORARIO;
+            c.f[0] = m.radio_m;
+            c.f[1] = (float)m.vueltas;
+            c.f[2] = m.v_m_s;
+            break;
+        default: /* PROTO_RUTA_PUNTOS (el protocolo ya valido el tipo) */
+            c.arg = RUTA_PUNTOS;
+            c.duracion_ms = guardar_puntos(&m);
+            break;
+        }
+        break;
+    case MSG_AUTOTUNE:
+        c.tipo = CMD_AUTOTUNE;
+        c.ip_servidor = m.ip;
+        c.f[0] = m.escala;
+        c.f[1] = (float)m.lim;
+        c.arg = m.solo_datos ? 1 : 0;
+        c.duracion_ms = m.puerto;
         break;
     default:
         taskENTER_CRITICAL(&s_mux);
@@ -417,7 +493,7 @@ void tarea_telemetria(void *arg)
         struct sockaddr_in dst;
         if (n == sizeof(tr) && s_sock_tel >= 0 && destino_telemetria(&dst)) {
             int largo = proto_tel(json, sizeof(json), (uint32_t)(tr.t_us / 1000), modos_nombre((modo_t)tr.modo),
-                                  supervisor_nombre_falla((falla_t)tr.falla), tr.pose);
+                                  supervisor_nombre_falla((falla_t)tr.falla), nav_fin_texto(tr.fin_ruta), tr.pose);
             bool ok = largo > 0 && largo < (int)sizeof(json) &&
                       sendto(s_sock_tel, json, (size_t)largo, 0, (struct sockaddr *)&dst, sizeof(dst)) == largo;
             taskENTER_CRITICAL(&s_mux);

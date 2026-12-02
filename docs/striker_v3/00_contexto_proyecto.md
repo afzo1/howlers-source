@@ -74,7 +74,7 @@ La *Guía de Proyecto para Estudiantes* (Howlers FC, grupo Robosyn, Facultad de 
 | Entrega 1 · 2. Arquitectura por capas y diagrama de clases | Hecho: [02](02_arquitectura_capas.md) y el componente [`striker_core`](../../firmware/components/striker_core/README.md) |
 | Entrega 1 · 3. Diseño FreeRTOS y tabla de tiempo real | Hecho: [03](03_freertos_tiempo_real.md) |
 | Entrega 1 · 4. Mapa de memoria y diseño ULP | Hecho: [04](04_memoria_ulp.md) |
-| Entrega 1 · 5. Estrategia matemática y protocolo Web/UDP | Se entrega después: necesita medir ciclos de CPU en el ESP32-S3 |
+| Entrega 1 · 5. Estrategia matemática y protocolo Web/UDP | Protocolo: [05](05_protocolo_udp.md) (E2, P6a). Los ciclos de CPU se miden en el ESP32-S3 (P7) |
 
 ---
 

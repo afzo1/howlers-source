@@ -304,6 +304,70 @@ int main(void)
         REVISAR(!prueba_motor_paso(&p, &n, true, t++, pct) && p.fin_seq == 100 && p.fin_motivo == PM_FIN_SIN_CONSIGNA);
     }
 
+    /* P6a: teleop por la red. "prolongar" alarga la ORDEN_NAV activa sin
+     * reiniciarla y nunca empieza una orden. */
+    {
+        prueba_motor_t p = {0};
+        uint32_t t = 9000;
+        float pct[3];
+        orden_motor_t n = orden_vel(200, 0, 0.0f, 1000, 50.0f);
+        n.tipo = ORDEN_NAV;
+        orden_motor_t x = n; /* prolongacion */
+        x.prolongar = 1;
+        /* sin orden activa: se descarta y no mueve nada */
+        x.seq = 199;
+        REVISAR(!prueba_motor_paso(&p, &x, true, t++, pct) && p.seq_activa == 0 && p.aplicadas == 0);
+        REVISAR(prueba_motor_paso(&p, &n, true, t++, pct) && p.recien && p.seq_activa == 200);
+        uint32_t activas = 1;
+        /* cada 50 ms llega una prolongacion de 1000 ms: la orden sigue 5 s sin reiniciarse */
+        for (int i = 0; i < 5000; i++) {
+            const orden_motor_t *b = &n;
+            if (i % 50 == 49) {
+                x.seq = 201 + (uint32_t)i;
+                b = &x;
+            }
+            if (prueba_motor_paso(&p, b, true, t++, pct)) {
+                activas++;
+                REVISAR(!p.recien && p.seq_activa == 200 && p.limite_pct == 50.0f);
+            }
+        }
+        REVISAR(activas == 5001 && p.prolongadas == 100 && p.aplicadas == 1);
+        /* sin mas prolongaciones termina a los 1000 ms de la ultima */
+        uint32_t resto = 0;
+        while (prueba_motor_paso(&p, &x, true, t++, pct)) {
+            resto++;
+        }
+        REVISAR(resto == 999 && p.fin_seq == 200 && p.fin_motivo == PM_FIN_TIEMPO);
+        /* una prolongacion despues del fin no la revive */
+        x.seq += 1;
+        REVISAR(!prueba_motor_paso(&p, &x, true, t++, pct) && p.seq_activa == 0 && p.aplicadas == 1);
+        /* ni despues de un corte (atasco) */
+        n.seq = 6000;
+        REVISAR(prueba_motor_paso(&p, &n, true, t++, pct));
+        prueba_motor_terminar(&p, PM_FIN_ATASCO);
+        x.seq = 6001;
+        REVISAR(!prueba_motor_paso(&p, &x, true, t++, pct) && p.fin_seq == 6000 && p.fin_motivo == PM_FIN_ATASCO);
+        /* ni desarmado; y no alarga una orden de otro tipo */
+        n.seq = 6002;
+        REVISAR(prueba_motor_paso(&p, &n, true, t++, pct));
+        x.seq = 6003;
+        REVISAR(!prueba_motor_paso(&p, &x, false, t++, pct) && p.fin_motivo == PM_FIN_DESARMADO);
+        orden_motor_t v = orden_vel(6004, 1, 5.0f, 100, 30.0f);
+        REVISAR(prueba_motor_paso(&p, &v, true, t++, pct) && p.tipo == ORDEN_VELOCIDAD);
+        x.seq = 6005;
+        uint32_t pasos = 0;
+        while (prueba_motor_paso(&p, &x, true, t++, pct)) {
+            pasos++;
+        }
+        REVISAR(pasos == 99 && p.fin_seq == 6004 && p.fin_motivo == PM_FIN_TIEMPO);
+        /* una prolongacion vacia (duracion 0) no cancela */
+        n.seq = 6006;
+        REVISAR(prueba_motor_paso(&p, &n, true, t++, pct));
+        x.seq = 6007;
+        x.duracion_ms = 0;
+        REVISAR(prueba_motor_paso(&p, &x, true, t++, pct) && p.seq_activa == 6006);
+    }
+
     if (g_fallas == 0) {
         printf("test_prueba_motor: todo bien\n");
     }

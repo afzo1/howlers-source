@@ -64,7 +64,16 @@ bool IRAM_ATTR prueba_motor_paso(prueba_motor_t *p, const orden_motor_t *nueva, 
     }
     /* Solo cuenta una orden mas nueva que la ultima vista (T_supervisor
      * numera en orden creciente): una seq vieja nunca vuelve a aplicarse. */
-    if (nueva != NULL && (int32_t)(nueva->seq - p->seq_vista) > 0) {
+    if (nueva != NULL && (int32_t)(nueva->seq - p->seq_vista) > 0 && nueva->prolongar) {
+        /* Teleop por la red (P6a): no es una orden nueva. Solo corre el fin de
+         * la ORDEN_NAV activa, sin reiniciar sus PID; sin una activa (ya
+         * termino o se corto) se descarta: nunca vuelve a mover nada. */
+        p->seq_vista = nueva->seq;
+        if (p->seq_activa != 0 && armado && p->tipo == ORDEN_NAV && nueva->tipo == ORDEN_NAV && !vacia(nueva)) {
+            p->t_fin_ms = ahora_ms + nueva->duracion_ms;
+            p->prolongadas++;
+        }
+    } else if (nueva != NULL && (int32_t)(nueva->seq - p->seq_vista) > 0) {
         p->seq_vista = nueva->seq;
         if (p->seq_activa != 0) {
             terminar(p, PM_FIN_REEMPLAZADA);

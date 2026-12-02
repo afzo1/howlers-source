@@ -55,6 +55,7 @@ typedef struct {
     uint32_t fin_seq;    /* ultima orden que termino o se descarto */
     uint8_t fin_motivo;  /* pm_fin_t */
     uint32_t aplicadas;
+    uint32_t prolongadas; /* ORDEN_NAV alargadas por la teleop de la red (P6a) */
     uint32_t terminadas[PM_FIN_N]; /* por motivo */
 } prueba_motor_t;
 
