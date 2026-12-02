@@ -1117,6 +1117,8 @@ static const char *texto_fin_nav(uint8_t f)
         return "abortada: estimador";
     case NAV_FIN_SIN_RUTA:
         return "sin ruta preparada";
+    case NAV_FIN_GIRO:
+        return "abortada: giro al reves";
     default:
         return "ninguna o cortada";
     }
@@ -1170,6 +1172,8 @@ static int cmd_nav(int argc, char **argv)
     }
     printf("Ciclos de T_nav: %lu; con una rueda en su maximo (ultima ruta o teleop): %lu\n", (unsigned long)i.ciclos,
            (unsigned long)i.limitadas);
+    printf("Ciclos con el giro de las ruedas al reves del de la IMU (desde 'nav cero' o la ruta): %lu (debe ser 0)\n",
+           (unsigned long)i.giro_al_reves);
     return 0;
 }
 

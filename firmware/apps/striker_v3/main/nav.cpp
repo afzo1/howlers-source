@@ -78,6 +78,8 @@ float s_xo = 0.0f, s_yo = 0.0f, s_tho = 0.0f;
 float s_yaw0 = 0.0f;
 bool s_yaw0_ok = false;
 float s_th_imu = 0.0f;
+std::uint32_t s_reves = 0;        // ciclos seguidos con el giro al reves
+std::uint32_t s_reves_total = 0;  // desde el ultimo reinicio de la pose
 bool s_en_ruta = false;
 std::int64_t s_t0 = 0;
 std::int64_t s_t_malo = 0;
@@ -119,6 +121,8 @@ void reiniciarPose()
     s_giro[0] = s_giro[1] = s_giro[2] = 0.0f;
     s_yaw0_ok = false;
     s_th_imu = 0.0f;
+    s_reves = 0;
+    s_reves_total = 0;
 }
 
 void terminarRuta(std::uint8_t fin)
@@ -149,6 +153,7 @@ void publicarInfo(const EstimatorOutput& est, bool odo_ok, bool imu_ok, bool san
     i.th_imu = s_th_imu;
     i.rechazos_imu = s_ekf.yawRejected();
     i.reanclajes = s_ekf.reanchors();
+    i.giro_al_reves = s_reves_total;
     for (int k = 0; k < 3; k++) {
         i.giro_rad[k] = s_giro[k];
     }
@@ -268,6 +273,17 @@ extern "C" void nav_ciclo(int64_t liberacion_us)
     }
     in.imu_valid = imu_ok;
     in.imu = imu;
+    // Giro de las ruedas frente al de la IMU: de signo contrario y los dos
+    // claros es un signo mal puesto en la cinematica (drive_sign; guia 12).
+    const bool reves = moviendo && in.odometry_valid && imu_ok && std::fabs(in.odometry.wz_rad_s) > 0.5f &&
+                       std::fabs(imu.yaw_rate_rad_s) > 0.5f &&
+                       ((in.odometry.wz_rad_s > 0.0f) != (imu.yaw_rate_rad_s > 0.0f));
+    if (reves) {
+        s_reves++;
+        s_reves_total++;
+    } else {
+        s_reves = 0;
+    }
     EstimatorOutput est{};
     const Status st = s_ekf.step(in, est);
     const bool sano = st != Status::Fault && est.healthy && s_kin.configured() && odo_ok;
@@ -329,6 +345,9 @@ extern "C" void nav_ciclo(int64_t liberacion_us)
             }
             if (s_en_ruta && !sano) {
                 terminarRuta(NAV_FIN_ESTIMADOR);
+            }
+            if (s_en_ruta && s_reves >= 30) {
+                terminarRuta(NAV_FIN_GIRO);
             }
             if (s_en_ruta && s_t_ruta >= s_tray.duration_s() + kAsentarS) {
                 terminarRuta(NAV_FIN_TERMINADA);

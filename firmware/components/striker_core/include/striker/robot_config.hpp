@@ -55,12 +55,15 @@ struct WheelGeometry {
     float base_radius_m{};             ///< Del centro del robot al punto de contacto.
     PerWheel<float> wheel_angle_rad{}; ///< Posición angular de cada rueda.
     float gear_ratio{1.0f};            ///< Vueltas del eje con encoder por vuelta de rueda.
-    /// (E2, P6b) +1 si la orden + del motor empuja el robot en sentido antihorario
-    /// visto desde arriba; lo usa la cinemática (OmniKinematics).
+    /// −1 invierte la orden de ese ESC (montaje del motor); lo aplica EscMotors.
     PerWheel<std::int8_t> motor_sign{{1, 1, 1}};
-    /// +1 si el ángulo del encoder sube con la orden + del motor; lo usa
-    /// EncoderVelocity junto con gear_ratio.
+    /// +1 si el ángulo del encoder sube con la orden + (ya con motor_sign); lo
+    /// usa EncoderVelocity junto con gear_ratio.
     PerWheel<std::int8_t> encoder_sign{{1, 1, 1}};
+    /// (E2, P6b) +1 si la rueda, girando con su velocidad + (la de su PID),
+    /// empuja el robot en sentido antihorario visto desde arriba; lo usa solo
+    /// la cinemática (OmniKinematics).
+    PerWheel<std::int8_t> drive_sign{{1, 1, 1}};
 };
 
 /// Salida analógica de un AS5600 (E2): tensión, en mV del ADC calibrado, que

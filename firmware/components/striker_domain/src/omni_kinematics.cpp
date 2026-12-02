@@ -16,7 +16,7 @@ Status OmniKinematics::configure(const WheelGeometry& g) noexcept
     float k[3];
     for (int i = 0; i < 3; i++) {
         const auto iu = static_cast<std::size_t>(i);
-        const std::int8_t s = g.motor_sign[iu];
+        const std::int8_t s = g.drive_sign[iu];
         const float al = g.wheel_angle_rad[iu];
         if ((s != 1 && s != -1) || !std::isfinite(al)) {
             return Status::InvalidArgument;

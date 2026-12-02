@@ -31,6 +31,7 @@ typedef enum {
     NAV_FIN_ERROR,      /* error de mas de 30 cm o 30 grados durante 0,5 s */
     NAV_FIN_ESTIMADOR,  /* el estimador dejo de estar sano */
     NAV_FIN_SIN_RUTA,   /* entro en Ruta sin una ruta preparada */
+    NAV_FIN_GIRO,       /* las ruedas y la IMU giran al reves 0,3 s (signo mal puesto) */
 } nav_fin_t;
 
 void nav_iniciar(void);                /* app_main, antes de las tareas */
@@ -63,6 +64,8 @@ typedef struct {
     float x_odo, y_odo, th_odo; /* solo ruedas, desde el ultimo reinicio */
     float th_imu;               /* rumbo de la IMU desde el ultimo reinicio */
     uint32_t rechazos_imu, reanclajes;
+    uint32_t giro_al_reves;     /* ciclos con el giro de las ruedas y el de la IMU de signo
+                                   contrario, los dos de mas de 0,5 rad/s (desde el reinicio) */
     float giro_rad[3];          /* giro de cada rueda desde el ultimo reinicio */
     /* ruta */
     bool en_ruta;

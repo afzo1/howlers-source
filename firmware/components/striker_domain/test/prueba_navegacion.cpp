@@ -58,7 +58,7 @@ WheelGeometry geometria(double r = 0.0325, double l = 0.08)
     g.wheel_radius_m = f(r);
     g.base_radius_m = f(l);
     g.wheel_angle_rad = {{f(-kPi / 3.0), f(kPi / 3.0), f(kPi)}};
-    g.motor_sign = {{1, 1, 1}};
+    g.drive_sign = {{1, 1, 1}};
     return g;
 }
 
@@ -136,7 +136,7 @@ void pruebaCinematica()
     g = geometria(0.0325, 0.0);
     REVISAR(k.configure(g) == Status::InvalidArgument, "L = 0");
     g = geometria();
-    g.motor_sign[1] = 0;
+    g.drive_sign[1] = 0;
     REVISAR(k.configure(g) == Status::InvalidArgument, "signo 0");
     g = geometria();
     g.wheel_angle_rad = {{0.0f, 0.01f, f(kPi)}};

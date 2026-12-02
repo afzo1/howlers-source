@@ -839,7 +839,8 @@ static void revisar_ruta(int64_t ahora)
     nav_info_t i;
     nav_info(&i);
     static const char *const FIN[] = {"", "terminada", "abortada: error de mas de 30 cm o 30 grados por 0,5 s",
-                                      "abortada: el estimador dejo de estar sano", "no habia ruta preparada"};
+                                      "abortada: el estimador dejo de estar sano", "no habia ruta preparada",
+                                      "abortada: las ruedas y la IMU giran al reves (revisar drive_sign)"};
     const char *que = (ns.fin_ruta < sizeof(FIN) / sizeof(FIN[0])) ? FIN[ns.fin_ruta] : "?";
     sup_log(ahora,
             "ruta %s; estimado frente a referencia: RMS ex %.1f cm, ey %.1f cm, eth %.1f grados; max %.1f cm y "

@@ -8,9 +8,10 @@
 //     ω_i = s_i / r · (−sen α_i · vx + cos α_i · vy + L · wz)
 //
 // con ω_i la velocidad de la rueda en rad/s (la que sigue su PID: la del eje de
-// la rueda, con el signo de su motor) y s_i = motor_sign[i]: +1 si la orden +
-// del motor empuja el robot en sentido antihorario. La reducción y el signo de
-// cada encoder ya los aplica EncoderVelocity (gear_ratio y encoder_sign).
+// la rueda) y s_i = drive_sign[i]: +1 si la rueda, con velocidad +, empuja el
+// robot en sentido antihorario. El signo de cada ESC (motor_sign) y la reducción
+// y el signo de cada encoder (gear_ratio, encoder_sign) los aplican EscMotors y
+// EncoderVelocity antes del PID.
 //
 // La cinemática del banco (cal_lin_to_ang_velocity de mov_calculation.c) es este
 // modelo con R en −60°, L en +60° y B en 180°, signos +1, r = 3,25 cm y 3,2
