@@ -238,7 +238,7 @@ class Robot:
             if err is None and self.modo != "idle":
                 err = "solo desde idle"
             if err is None and not self.enlace(ahora):
-                err = "sin enlace con la PC (latido)"
+                err = "sin latido de la PC"
             if err:
                 self.log("PC pide ruta %s: rechazado (%s)" % (msg.get("tipo"), err))
                 self.responder(dst, msg, False, err)
@@ -265,7 +265,7 @@ class Robot:
             elif lim != 0 and not 10 <= lim <= TECHO_PCT:
                 err = "limite de potencia fuera de rango (10 al techo de menuconfig, entero)"
             elif not self.enlace(ahora):
-                err = "sin enlace con la PC (latido)"
+                err = "sin latido de la PC"
             if err:
                 self.responder(dst, msg, False, err)
                 return
@@ -297,7 +297,7 @@ class Robot:
             elif err is None and self.modo not in ("idle", "teleop"):
                 err = "solo desde idle o teleop"
             elif err is None and not self.enlace(ahora):
-                err = "sin enlace con la PC (latido)"
+                err = "sin latido de la PC"
         if err is None and (math.hypot(vx, vy) > V_MAX or abs(w) > W_MAX):
             err = "velocidad fuera de rango"
         if err:

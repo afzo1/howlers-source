@@ -74,7 +74,7 @@ El robot responde **toda** orden (no los latidos), con `seq` si la orden lo tra�
 |---|---|
 | Lector (`T_net`) | `datagrama vacio o de mas de 512 B`, `no es un objeto JSON valido`, `falta el campo t`, `tipo desconocido`, `campo no valido: <campo>` |
 | `T_net` | `ocupado` (la cola de `T_supervisor` está llena) |
-| `T_supervisor` | El motivo de las guardas (`sin enlace con la PC (latido)`, `sensores no listos`, …), `solo desde idle`, `solo desde idle o teleop`, `velocidad fuera de rango`, `limite de potencia fuera de rango (10 al techo de menuconfig)`, `hay una orden de la consola en curso`, `suelte los mandos: la teleoperacion anterior se corto`, `geometria sin medir: …` |
+| `T_supervisor` | El motivo de las guardas (`sin latido de la PC`, `sensores no listos`, …), `solo desde idle`, `solo desde idle o teleop`, `velocidad fuera de rango`, `limite de potencia fuera de rango (10 al techo de menuconfig)`, `hay una orden de la consola en curso`, `suelte los mandos: la teleoperacion anterior se corto`, `geometria sin medir: …` |
 | `T_nav` (al preparar la ruta) | `fuera de los limites (v <= 0.35 m/s; recta <= 3.0 m; radio 0.15-1.20 m; <= 3 vueltas; <= 90 s)` y `puntos no validos (…)` |
 
 Un `vel` se manda sin `seq` (20 por segundo): su respuesta llega sin `seq`, y la estación la muestra solo si es un rechazo.
