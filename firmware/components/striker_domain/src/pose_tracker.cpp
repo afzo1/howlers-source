@@ -9,6 +9,9 @@ namespace striker {
 void PoseTracker::reset() noexcept
 {
     ex_ = ey_ = eth_ = 0.0f;
+    int_th_ = 0.0f;
+    t_prev_ = 0.0f;
+    hay_prev_ = false;
 }
 
 BodyTwist PoseTracker::command(const TrajectoryPoint& ref, const Pose2D& est) noexcept
@@ -24,7 +27,19 @@ BodyTwist PoseTracker::command(const TrajectoryPoint& ref, const Pose2D& est) no
         cx *= cfg_.max_corr_m_s / c;
         cy *= cfg_.max_corr_m_s / c;
     }
-    const float cw = std::fmax(-cfg_.max_corr_rad_s, std::fmin(cfg_.max_corr_rad_s, cfg_.k_theta * eth_));
+    // Integral del rumbo con el tiempo de la referencia (0 en el primer llamado).
+    float dt = 0.0f;
+    if (hay_prev_ && ref.t_s > t_prev_) {
+        dt = std::fmin(ref.t_s - t_prev_, 0.05f);
+    }
+    t_prev_ = ref.t_s;
+    hay_prev_ = true;
+    if (std::isfinite(eth_)) {
+        int_th_ += cfg_.ki_theta * eth_ * dt;
+        int_th_ = std::fmax(-cfg_.max_int_rad_s, std::fmin(cfg_.max_int_rad_s, int_th_));
+    }
+    const float cw =
+        std::fmax(-cfg_.max_corr_rad_s, std::fmin(cfg_.max_corr_rad_s, cfg_.k_theta * eth_ + int_th_));
 
     float vfx = ref.twist_field.vx_m_s + cx;
     float vfy = ref.twist_field.vy_m_s + cy;

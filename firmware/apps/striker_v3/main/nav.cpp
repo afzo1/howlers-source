@@ -22,6 +22,7 @@
 #include "freertos/queue.h"
 #include "imu.h"
 #include "modos.h"
+#include "motores.h"
 #include "primitivas.h"
 #include "robot.hpp"
 #include "striker_domain/angle.hpp"
@@ -46,6 +47,9 @@ constexpr std::uint32_t kRegMax = 4500;   // 90 s a 50 Hz
 struct Registro {
     std::uint32_t t_ms;
     float x, y, th, xr, yr, thr;
+    float c[3];  // consigna de cada rueda (rad/s)
+    float m[3];  // lo que mide el PID de cada rueda (rad/s)
+    float u[3];  // salida del PID de cada rueda (%)
 };
 
 OmniKinematics s_kin;
@@ -291,6 +295,7 @@ extern "C" void nav_ciclo(int64_t liberacion_us)
     // Teleop o ruta.
     BodyTwist cmd{};
     bool consignas = false;
+    bool registrar = false;
     if (modo == MODO_RUTA) {
         consignas = true;
         if (s_modo_prev != MODO_RUTA) {
@@ -327,13 +332,7 @@ extern "C" void nav_ciclo(int64_t liberacion_us)
                 s_maxth = std::fmax(s_maxth, eth);
                 s_n++;
             }
-            if (s_reg != nullptr && (s_ciclos & 1u) == 0 && s_reg_n < kRegMax) {
-                s_reg[s_reg_n] = Registro{static_cast<std::uint32_t>((ahora - s_t0) / 1000), est.pose.x_m,
-                                          est.pose.y_m,  est.pose.theta_rad,
-                                          s_ref.pose.x_m, s_ref.pose.y_m,
-                                          s_ref.pose.theta_rad};
-                s_reg_n++;
-            }
+            registrar = s_reg != nullptr && (s_ciclos & 1u) == 0 && s_reg_n < kRegMax;
             if (ep > kAbortaPosM || eth > kAbortaThRad) {
                 if (s_t_malo == 0) {
                     s_t_malo = ahora;
@@ -388,6 +387,21 @@ extern "C" void nav_ciclo(int64_t liberacion_us)
         sp.seq = ++s_seq_sp;
         sp.t_us = esp_timer_get_time();
         xQueueOverwrite(mb_wheel_sp, &sp);
+        if (registrar) {
+            Registro& r = s_reg[s_reg_n];
+            r.t_ms = static_cast<std::uint32_t>((ahora - s_t0) / 1000);
+            r.x = est.pose.x_m;
+            r.y = est.pose.y_m;
+            r.th = est.pose.theta_rad;
+            r.xr = s_ref.pose.x_m;
+            r.yr = s_ref.pose.y_m;
+            r.thr = s_ref.pose.theta_rad;
+            motores_nav_ruedas(r.m, r.u);  // del ciclo de T_ctrl anterior
+            for (std::size_t i = 0; i < 3; i++) {
+                r.c[i] = sp.w_rad_s[i];
+            }
+            s_reg_n++;
+        }
     }
 
     estado_nav_t ns{};
@@ -540,12 +554,16 @@ extern "C" void nav_volcar(void)
         return;
     }
     std::atomic_thread_fence(std::memory_order_acquire);
-    std::printf("ruta,t_ms,x_m,y_m,th_rad,xr_m,yr_m,thr_rad\n");
+    std::printf("ruta,t_ms,x_m,y_m,th_rad,xr_m,yr_m,thr_rad,cR,cL,cB,mR,mL,mB,uR,uL,uB\n");
     for (std::uint32_t k = 0; k < s_reg_n; k++) {
         const Registro& r = s_reg[k];
-        std::printf("ruta,%lu,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f\n", static_cast<unsigned long>(r.t_ms),
-                    static_cast<double>(r.x), static_cast<double>(r.y), static_cast<double>(r.th),
-                    static_cast<double>(r.xr), static_cast<double>(r.yr), static_cast<double>(r.thr));
+        std::printf("ruta,%lu,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.1f,%.1f,%.1f\n",
+                    static_cast<unsigned long>(r.t_ms), static_cast<double>(r.x), static_cast<double>(r.y),
+                    static_cast<double>(r.th), static_cast<double>(r.xr), static_cast<double>(r.yr),
+                    static_cast<double>(r.thr), static_cast<double>(r.c[0]), static_cast<double>(r.c[1]),
+                    static_cast<double>(r.c[2]), static_cast<double>(r.m[0]), static_cast<double>(r.m[1]),
+                    static_cast<double>(r.m[2]), static_cast<double>(r.u[0]), static_cast<double>(r.u[1]),
+                    static_cast<double>(r.u[2]));
     }
     std::printf("volcar_ruta: %lu muestras (50 Hz)\n", static_cast<unsigned long>(s_reg_n));
 }

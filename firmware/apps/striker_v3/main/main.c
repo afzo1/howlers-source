@@ -45,7 +45,7 @@ static void iniciar_nvs(void)
 
 void app_main(void)
 {
-    printf("\nStriker v3 (P5b: autotuning). Robot de menuconfig: %s.\n", motores_robot_nombre());
+    printf("\nStriker v3 (P6b: navegacion). Robot de menuconfig: %s.\n", motores_robot_nombre());
     /* Driver de la consola (UART0) antes de que otra tarea imprima. */
     consola_preparar();
     iniciar_nvs();

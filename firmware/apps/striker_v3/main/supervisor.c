@@ -437,6 +437,13 @@ static void cerrar_prueba(int64_t ahora, const char *texto)
         if (motivo != PM_FIN_REEMPLAZADA) {
             sup_log(ahora, "%s %d: %s; ESC en parada", que, s_prueba_motor, motores_texto_fin(motivo));
         }
+        float ar, ay, au;
+        const int rueda = motores_ultimo_atasco(&ar, &ay, &au);
+        if (motivo == PM_FIN_ATASCO && rueda >= 0 && rueda < 3 && (era_autotune || era_nav)) {
+            static const char *const RUEDA[] = {"R", "L", "B"};
+            sup_log(ahora, "  rueda %s: consigna %+.1f rad/s, medida %+.1f rad/s, salida %+.0f %%", RUEDA[rueda],
+                    (double)ar, (double)ay, (double)au);
+        }
     } else if (texto != NULL) {
         sup_log(ahora, "%s %d: %s; ESC en parada", que, s_prueba_motor, texto);
     }

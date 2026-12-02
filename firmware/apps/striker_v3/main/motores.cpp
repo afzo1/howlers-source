@@ -88,6 +88,14 @@ float s_e1[3];  // e(k-1) y e(k-2) de cada rueda, en cero al empezar cada pasada
 float s_e2[3];
 striker::StallDetector s_at_atasco[3];
 std::uint32_t s_nav_sin_consigna;  // ms seguidos con la consigna vencida (solo T_ctrl)
+// Lo que ve y aplica el PID de cada rueda en Teleop y Ruta, para el registro de
+// T_nav, y el ultimo atasco (P6b). Floats de 32 bits: su lectura no se parte.
+volatile float s_nav_medida[3];
+volatile float s_nav_salida[3];
+volatile std::int32_t s_atasco_rueda = -1;
+volatile float s_atasco_r;
+volatile float s_atasco_y;
+volatile float s_atasco_u;
 std::uint32_t s_nav_vencidas;      // ms con la consigna vencida en la orden
 volatile std::uint32_t s_at_muestras = 0;
 volatile std::uint32_t s_at_perdidas = 0;
@@ -268,6 +276,10 @@ void IRAM_ATTR pasoAutotune(std::uint32_t ahora_ms, float pct[3])
         const float r = sp[i];
         const float u = s_pid[i].update(r, y);
         if (s_at_atasco[i].update(u, lim, r, y)) {
+            s_atasco_rueda = static_cast<std::int32_t>(i);
+            s_atasco_r = r;
+            s_atasco_y = y;
+            s_atasco_u = u;
             prueba_motor_terminar(&s_prueba, PM_FIN_ATASCO);
             pct[0] = pct[1] = pct[2] = 0.0f;
             return;
@@ -331,7 +343,13 @@ void IRAM_ATTR pasoNav(float pct[3])
         const float y = s_medida[i];
         const float r = fresca ? sp.w_rad_s[i] : 0.0f;
         const float u = s_pid[i].update(r, y);
+        s_nav_medida[i] = y;
+        s_nav_salida[i] = u;
         if (s_at_atasco[i].update(u, lim, r, y)) {
+            s_atasco_rueda = static_cast<std::int32_t>(i);
+            s_atasco_r = r;
+            s_atasco_y = y;
+            s_atasco_u = u;
             prueba_motor_terminar(&s_prueba, PM_FIN_ATASCO);
             pct[0] = pct[1] = pct[2] = 0.0f;
             return;
@@ -339,6 +357,26 @@ void IRAM_ATTR pasoNav(float pct[3])
         pct[i] = u;
     }
 }
+
+}  // namespace
+
+extern "C" void motores_nav_ruedas(float medida[3], float salida[3])
+{
+    for (int i = 0; i < 3; i++) {
+        medida[i] = s_nav_medida[i];
+        salida[i] = s_nav_salida[i];
+    }
+}
+
+extern "C" int motores_ultimo_atasco(float* consigna, float* medida, float* salida)
+{
+    *consigna = s_atasco_r;
+    *medida = s_atasco_y;
+    *salida = s_atasco_u;
+    return static_cast<int>(s_atasco_rueda);
+}
+
+namespace {
 
 const char* textoStatus(Status st)
 {

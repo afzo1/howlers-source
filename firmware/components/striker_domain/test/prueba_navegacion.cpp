@@ -377,7 +377,8 @@ struct Metricas {
     double rms_real, max_real;                // real frente a la referencia
 };
 
-Metricas lazoCerrado(const RouteSpec& spec, float anticipo_s, int retardo_ms, double tau_s)
+Metricas lazoCerrado(const RouteSpec& spec, float anticipo_s, int retardo_ms, double tau_s,
+                     double traccion_b = 1.0, float ki_theta = 2.0f)
 {
     OmniKinematics nominal, real;
     nominal.configure(geometria());
@@ -386,7 +387,9 @@ Metricas lazoCerrado(const RouteSpec& spec, float anticipo_s, int retardo_ms, do
     tray.load(spec, Pose2D{});
     PoseEkf ekf;
     ekf.reset(Pose2D{});
-    PoseTracker seg;
+    PoseTracker::Config tc;
+    tc.ki_theta = ki_theta;
+    PoseTracker seg(tc);
     EstimatorOutput est{};
 
     double x = 0, y = 0, th = 0, wz = 0;
@@ -449,7 +452,7 @@ Metricas lazoCerrado(const RouteSpec& spec, float anticipo_s, int retardo_ms, do
             wr[i] += (aplicada[i] - wr[i]) * (0.001 / tau_s);
             wr[i] = std::fmax(-12.0, std::fmin(12.0, wr[i]));
             ang[i] += wr[i] * 0.001;
-            wsr.rad_s[i] = f(wr[i]);
+            wsr.rad_s[i] = f(i == 2 ? wr[i] * traccion_b : wr[i]);  // B patina: empuja menos
         }
         BodyTwist b;
         real.toBody(wsr, b);
@@ -501,6 +504,19 @@ void pruebaLazoCerrado()
         }
         REVISAR(m.max_real < 0.15 && reversa.max_real < 0.15, "%s: real dentro de 15 cm de la referencia",
                 c.nombre);
+    }
+    // Rueda B que empuja un 20 % menos (patina o llega a su límite; guía 12): la
+    // integral del rumbo quita el error que deja la parte proporcional.
+    for (const Caso& c : casos) {
+        if (c.spec.type == RouteType::Line) {
+            continue;
+        }
+        const Metricas p = lazoCerrado(c.spec, 0.15f, 100, 0.15, 0.8, 0.0f);
+        const Metricas pi = lazoCerrado(c.spec, 0.15f, 100, 0.15, 0.8, 4.0f);
+        std::printf("    B con 80 %% de tracción: RMS eth solo proporcional %.2f grados; con integral %.2f grados\n",
+                    p.rms_eth * 180 / kPi, pi.rms_eth * 180 / kPi);
+        REVISAR(pi.rms_eth < 0.6 * p.rms_eth && pi.rms_eth < 3 * kPi / 180,
+                "%s: con B patinando, la integral baja el error de rumbo", c.nombre);
     }
 }
 

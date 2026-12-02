@@ -97,6 +97,13 @@ void motores_estado(motores_estado_t *e);
 /* Texto corto del motivo: "tiempo cumplido", "salida del modo armado", ... */
 const char *motores_texto_fin(uint8_t motivo);
 
+/* P6b: medida (rad/s) y salida (%) del PID de cada rueda en la ultima orden de
+ * Teleop o Ruta, para el registro de la ruta. */
+void motores_nav_ruedas(float medida[3], float salida[3]);
+/* P6b: la ultima rueda cortada por atasco en Teleop, Ruta o Autotune (0 = R,
+ * 1 = L, 2 = B; -1 = ninguna) y su consigna, medida y salida en ese momento. */
+int motores_ultimo_atasco(float *consigna, float *medida, float *salida);
+
 /* ---------------------------------------------------------------------- */
 /* PID de rueda (P5a)                                                      */
 /* ---------------------------------------------------------------------- */
