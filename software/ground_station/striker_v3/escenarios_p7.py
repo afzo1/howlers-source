@@ -349,6 +349,11 @@ def main():
         args.basura = 500
     if not 0 < args.min <= 30:
         ap.error("--min va de 0 a 30")
+    try:
+        socket.inet_aton(args.robot)
+    except OSError:
+        ap.error("--robot %r no es una IP: escriba la IP de la placa, la que da la consola al conectarse "
+                 "(por ejemplo, --robot 172.20.10.14)" % args.robot)
 
     p = Prueba(args)
     hilos = [threading.Thread(target=p.hilo_recepcion, daemon=True),

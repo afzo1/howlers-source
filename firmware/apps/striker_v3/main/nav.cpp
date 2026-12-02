@@ -429,6 +429,8 @@ extern "C" void nav_ciclo(int64_t liberacion_us)
             }
             s_reg_n++;
         }
+    } else {
+        s_congelar_hasta = 0;  // la prueba de la consigna vencida es solo para la orden en curso
     }
 
     estado_nav_t ns{};
@@ -463,8 +465,6 @@ extern "C" void nav_ciclo(int64_t liberacion_us)
         }
         s_tel_seq = o.seq;
         s_tel_hay = true;
-    } else {
-        s_congelar_hasta = 0;  // la prueba de la consigna vencida es solo para la orden en curso
     }
     publicarInfo(est, odo_ok, imu_ok, sano);
 }
