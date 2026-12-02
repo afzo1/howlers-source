@@ -8,6 +8,7 @@ Página para mandar las rutas, el autotuning y la teleoperación al robot, ver e
 | [`templates/index.html`](templates/index.html) | La página (sin bibliotecas de internet: funciona sin conexión, en la red del robot) |
 | [`robot_simulado.py`](robot_simulado.py) | Robot falso con las reglas del firmware, para probar la estación sin el robot |
 | [`graficar_ruta.py`](graficar_ruta.py) | Figuras para el informe desde el CSV de una corrida o desde lo que imprime `volcar_ruta` |
+| [`escenarios_p7.py`](escenarios_p7.py) | Carga de red de los escenarios del P7 (guía 14): teleoperación, rutas repetidas y datagramas que el robot debe rechazar, con un resumen |
 
 ## Cómo correrla
 
@@ -65,6 +66,22 @@ python graficar_ruta.py volcar.txt --salida figuras    # lo que imprimió volcar
 
 Escribe un PNG por ruta (trayectoria XY y ex, ey y eθ con RMS y máximo), otro con el rumbo (estimado, de la IMU, de las ruedas y referencia) si el archivo los trae, e imprime el resumen. Con lo de `volcar_ruta` (100 Hz de `T_nav` guardados a 50 Hz, con las columnas de las ruedas desde `e0a53d8`), además un PNG con la consigna, la medida y la salida de cada rueda.
 
+## Escenarios del P7
+
+Para medir el tiempo real (plan, 7.2) con carga de red, mientras la consola del robot mide con `stats` y `hist`. Cierre antes la estación web: las dos usan el puerto 12346.
+
+```bash
+python escenarios_p7.py --robot 192.168.1.50 teleop --min 10                  # E2, robot en el soporte
+python escenarios_p7.py --robot 192.168.1.50 rutas --min 10 --basura 500      # E3, en el soporte
+python escenarios_p7.py --robot 192.168.1.50 rutas --una --tipo recta --basura 500   # E3, una ruta en el piso
+python escenarios_p7.py --robot 192.168.1.50 basura --min 2                   # solo basura, robot en Idle
+```
+
+- **`teleop`** late cada 100 ms y manda `vel` cada 50 ms: 2 s en cada dirección (adelante, izquierda, atrás, derecha y giro a cada lado), con 0,6 s sin nada entre una y otra. Por defecto, 0,15 m/s, 1 rad/s y límite de 30 %.
+- **`rutas`** late y repite una ruta (círculo de 0,5 m a 0,3 m/s; `--tipo recta` u `ocho` para las otras dos del plan) con límite de 50 %: la manda, espera su fin en la telemetría y 2 s después la repite. Al cumplirse el tiempo, termina la que está en curso. `--una` manda una sola.
+- **`--basura N`** manda, desde otro puerto, N datagramas por segundo (500 por defecto en `basura`) que el lector del robot rechaza: no son JSON, no son un objeto, no tienen `t`, tienen un tipo que no existe o un campo que no sirve, están cortados o pasan de 512 B. Ninguno es una orden: 20 000 de ellos, pasados por [`protocolo.c`](../../../firmware/apps/striker_v3/main/protocolo.c) en la PC, fueron rechazados todos.
+- Al terminar o con Ctrl+C, manda PARAR y deja de latir. El resumen (latidos, `vel`, rutas y su fin, basura enviada y rechazada, telemetría por segundo y sus huecos de más de 100 ms, y los rechazos con su motivo) queda en `logs/p7_<escenario>_AAAAMMDD_HHMMSS.txt`.
+
 ## Robot simulado
 
-`robot_simulado.py` sigue las reglas del firmware (modos, latido de 300 ms, límites de Striker 1, perfil de las rutas, teleoperación de 250 ms y 1 s, corte con más de 30 cm o 30° durante 0,5 s) y responde con los mismos textos. La pose «real» sigue la orden con un retardo y algo de deriva del rumbo; `--deriva`, `--ruido`, `--perdida` y `--autotune-s` cambian el comportamiento. No contacta al servidor de autotuning: solo se queda en Autotune el tiempo elegido.
+`robot_simulado.py` sigue las reglas del firmware (modos, latido de 300 ms, límites de Striker 1, perfil de las rutas, teleoperación de 250 ms y 1 s, corte con más de 30 cm o 30° durante 0,5 s) y responde con los mismos textos; también rechaza como el lector del firmware los datagramas de más de 512 B, sin `t` o con un `vel` cuyos `vx`, `vy` o `w` no son números. La pose «real» sigue la orden con un retardo y algo de deriva del rumbo; `--deriva`, `--ruido`, `--perdida` y `--autotune-s` cambian el comportamiento. No contacta al servidor de autotuning: solo se queda en Autotune el tiempo elegido.

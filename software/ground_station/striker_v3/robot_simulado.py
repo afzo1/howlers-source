@@ -284,7 +284,12 @@ class Robot:
         return None
 
     def vel(self, msg, dst, ahora):
-        vx, vy, w = (float(msg.get(k, 0.0)) for k in ("vx", "vy", "w"))
+        for k in ("vx", "vy", "w"):  # como el lector del firmware: números finitos
+            v = msg.get(k)
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                self.responder(dst, msg, False, "campo no valido: %s" % k)
+                return
+        vx, vy, w = (float(msg[k]) for k in ("vx", "vy", "w"))
         cero = vx == 0 and vy == 0 and w == 0
         if self.bloqueada and (cero or ahora - self.t_ultima_vel >= VEL_SOLTAR):
             self.bloqueada = False
@@ -388,12 +393,18 @@ class Robot:
             try:
                 datos, dst = self.sock.recvfrom(2048)
                 ahora = time.monotonic()
+                if not datos or len(datos) > 512:
+                    self.responder(dst, {}, False, "datagrama vacio o de mas de 512 B")
+                    continue
                 try:
                     msg = json.loads(datos.decode())
-                    if not isinstance(msg, dict) or "t" not in msg:
+                    if not isinstance(msg, dict):
                         raise ValueError
                 except (ValueError, UnicodeDecodeError):
                     self.responder(dst, {}, False, "no es un objeto JSON valido")
+                    continue
+                if "t" not in msg:
+                    self.responder(dst, msg, False, "falta el campo t")
                     continue
                 self.pc = dst[0]
                 self.orden(msg, dst, ahora)
