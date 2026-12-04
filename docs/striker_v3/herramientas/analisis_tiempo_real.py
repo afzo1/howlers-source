@@ -6,9 +6,12 @@ Lee el conjunto de tareas de un archivo JSON y, para cada nucleo, calcula:
   - el tiempo de respuesta en el peor caso de cada tarea con el analisis
     clasico de prioridad fija (Joseph y Pandya; Audsley et al.):
 
-        R = C + B + sum_{j de mayor prioridad} ceil((R + Jj) / Tj) * Cj
+        w = C + B + sum_{j de mayor prioridad} ceil((w + Jj) / Tj) * Cj
+        R = w + J
 
-    iterando hasta que R no cambie o supere el plazo D.
+    iterando hasta que w no cambie o R supere el plazo D. J es el jitter de
+    liberacion: cuanto puede atrasarse la activacion de la tarea desde su
+    instante ideal (medido en la Entrega 2; 0 si no se da).
 
 Convenciones:
   - Tiempos en microsegundos.
@@ -45,18 +48,20 @@ def bloqueo(t, variante):
 
 
 def rta(task, higher, variante):
+    """Respuesta en el peor caso desde el instante ideal de activacion: w + J."""
     c = wcet(task, variante)
     b = bloqueo(task, variante)
+    j = task.get("J", 0)
     d = task["D"]
-    r = c + b
+    w = c + b
     for _ in range(1000):
-        interf = sum(math.ceil((r + h.get("J", 0)) / h["T"]) * wcet(h, variante) for h in higher)
-        r_new = c + b + interf
-        if r_new == r:
-            return r
-        if r_new > d:
-            return r_new  # no planificable: se devuelve el primer valor que excede D
-        r = r_new
+        interf = sum(math.ceil((w + h.get("J", 0)) / h["T"]) * wcet(h, variante) for h in higher)
+        w_new = c + b + interf
+        if w_new == w:
+            return w + j
+        if w_new + j > d:
+            return w_new + j  # no planificable: se devuelve el primer valor que excede D
+        w = w_new
     return float("inf")
 
 
