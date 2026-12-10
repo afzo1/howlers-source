@@ -1,3 +1,3 @@
-# striker_core: contrato de Striker v3 (tipos e interfaces C++). Solo encabezados.
-# Entrega 1: no contiene implementaciones. Ver docs/striker_v3/02_arquitectura_capas.md.
+# striker_core: contrato de Striker v3 (tipos e interfaces C++). Solo encabezados:
+# las implementaciones estan en los demas componentes y en la app.
 idf_component_register(INCLUDE_DIRS "include")

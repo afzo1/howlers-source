@@ -1,18 +1,23 @@
-﻿# ESP-IDF Build Artifacts
+# Compilacion de ESP-IDF (sdkconfig guarda la clave del WiFi: nunca se sube)
 build/
+sdkconfig
 sdkconfig.old
-*.bin
-*.elf
-*.map
+managed_components/
+dependencies.lock
 
-# Python & Jupyter
+# Python
 __pycache__/
 *.py[cod]
 .venv/
 venv/
-.ipynb_checkpoints/
 
-# OS & IDEs
+# Registros que generan la estacion, las herramientas y el servidor de autotuning
+logs/
+telemetry_logs/
+autotuning_logs_new/
+autotuning_plots_new/
+
+# Sistema operativo y editores
 .DS_Store
 Thumbs.db
 .vscode/

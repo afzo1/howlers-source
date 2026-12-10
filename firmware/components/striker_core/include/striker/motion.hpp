@@ -6,10 +6,10 @@
 
 namespace striker {
 
-/// Cinemática del robot omnidireccional de 3 ruedas. Implementación prevista:
-/// OmniKinematics, con la geometría de RobotConfig (radio de rueda, radio de la
+/// Cinemática del robot omnidireccional de 3 ruedas. Implementación:
+/// OmniKinematics (striker_domain), con la geometría de RobotConfig (radio de rueda, radio de la
 /// base, ángulo de cada rueda y reducción). Reemplaza a las dos versiones
-/// incompatibles de los firmwares viejos (hallazgo N2).
+/// incompatibles de los firmwares viejos.
 class IKinematics : public Interface {
 public:
     /// Inversa: velocidad del cuerpo -> velocidad de cada rueda.
@@ -22,9 +22,9 @@ protected:
     ~IKinematics() = default;
 };
 
-/// Trayectoria parametrizada en el tiempo. Implementaciones previstas:
-/// LineTrajectory, CircleTrajectory, FigureEightTrajectory y WaypointTrajectory,
-/// construidas a partir de un RouteSpec en un almacenamiento estático (sin new).
+/// Trayectoria parametrizada en el tiempo. Implementación: RouteTrajectory
+/// (striker_domain), con recta, círculo, ocho y puntos, construidas a partir de
+/// un RouteSpec en un almacenamiento estático (sin new).
 class ITrajectory : public Interface {
 public:
     /// Valida y carga la especificación. InvalidArgument si los parámetros no
@@ -42,8 +42,8 @@ protected:
 
 /// Seguidor de trayectoria en lazo cerrado: a partir de la referencia y de la
 /// pose estimada calcula la velocidad que debe tener el cuerpo.
-/// Implementación prevista: prealimentación de la velocidad de referencia más
-/// corrección proporcional del error de pose, expresada en el marco del cuerpo.
+/// Implementación: PoseTracker (striker_domain), prealimentación de la velocidad
+/// de referencia más corrección del error de pose, en el marco del cuerpo.
 class IPathTracker : public Interface {
 public:
     virtual void reset() noexcept = 0;

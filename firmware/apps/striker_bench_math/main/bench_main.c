@@ -1,5 +1,5 @@
 /*
- * Striker v3 - benchmark de matematicas (Entrega 2, paquete P2).
+ * Striker v3 - benchmark de matematicas.
  *
  * Mide cuantos ciclos de CPU cuesta cada variante de los calculos del
  * firmware (PID, filtro del encoder, matrices y un paso del EKF) en double,
@@ -7,7 +7,7 @@
  * Corre una sola vez al arrancar, en una tarea fijada al Core 1, con el WiFi
  * apagado. No configura ningun pin.
  *
- * Uso: docs en firmware/apps/striker_bench_math/README.md.
+ * Uso: idf.py -p PUERTO flash monitor; para repetirlo, RST. Ver el README de la raiz.
  */
 #include <stdarg.h>
 #include <stdio.h>

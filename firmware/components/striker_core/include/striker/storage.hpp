@@ -20,10 +20,10 @@ enum class ParamKey : std::uint8_t {
     Network,  ///< Credenciales WiFi y dirección del servidor: nunca en el código fuente.
 };
 
-/// Almacén de parámetros. Implementación prevista: NvsParamStore.
+/// Almacén de parámetros. Implementación: NvsParamStore (almacen.cpp de striker_v3).
 ///
-/// Regla de tiempo real: escribir en la flash desactiva la caché y detiene las
-/// dos CPU (sección 4). Por eso save() solo lo ejecuta T_storage, y solo cuando
+/// Regla de tiempo real: sin XiP desde la PSRAM, escribir en la flash desactiva
+/// la caché y detiene las dos CPU. Por eso save() solo lo ejecuta T_storage, y solo cuando
 /// el supervisor confirma que los motores están en parada. load() se usa al
 /// arrancar y al entrar a un modo, nunca dentro de un lazo periódico.
 class IParamStore : public Interface {

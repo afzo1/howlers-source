@@ -3,5 +3,7 @@
  */
 #pragma once
 
-/* Registra los comandos y arranca la consola (tarea en el Core 0). */
+/* Antes de crear las tareas: driver de la UART0 y comandos. */
+void consola_preparar(void);
+/* Al final de app_main: arranca la tarea de la consola. */
 void consola_iniciar(void);
