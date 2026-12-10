@@ -1,6 +1,6 @@
 # Striker v3
 
-Firmware de tiempo real para Striker, el robot omnidireccional de tres ruedas del equipo de fútbol de robots **Howlers FC** (Grupo de Investigación Robosyn, Universidad de Antioquia). Omnidireccional quiere decir que se mueve en cualquier dirección sin tener que girar primero.
+Firmware de tiempo real para Striker, el robot omnidireccional de tres ruedas. Omnidireccional quiere decir que se mueve en cualquier dirección sin tener que girar primero.
 
 Corre en una **ESP32-S3** con **ESP-IDF v6.0.2** y FreeRTOS SMP (el FreeRTOS que usa los dos núcleos). El núcleo 1 se dedica al lazo de control de 1 kHz. El núcleo 0 atiende la red WiFi, la supervisión y la telemetría. El ULP, un coprocesador de bajo consumo que corre aparte de los dos núcleos, lee los encoders de las ruedas y vigila que el lazo de control siga vivo.
 
