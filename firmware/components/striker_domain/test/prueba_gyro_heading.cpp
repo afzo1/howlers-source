@@ -1,8 +1,8 @@
 // Prueba en la PC de GyroHeading (striker_domain/gyro_heading.hpp).
 //
 // Simula la TM151 de Striker 1: muestras a ~90 Hz, sesgo de unas décimas de
-// grado por segundo y ruido de ±0,3 grados/s, como en el log de imu_crudo del
-// 2026-11-28. Revisa que el sesgo se mida quieto, que un giro de 90 grados dé
+// grado por segundo y ruido de ±0,3 grados/s, como en un registro real de
+// imu_crudo. Revisa que el sesgo se mida quieto, que un giro de 90 grados dé
 // 90, que en reposo no derive, el paso por ±180 grados y los huecos.
 #include <cmath>
 #include <cstdint>

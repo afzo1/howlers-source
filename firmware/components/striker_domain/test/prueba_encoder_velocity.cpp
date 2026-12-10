@@ -1,4 +1,4 @@
-// Prueba en la PC de striker::EncoderVelocity (P4b). Sin placa:
+// Prueba en la PC de striker::EncoderVelocity. Sin placa:
 //   firmware/components/striker_domain/test/probar_en_pc.sh
 //
 // Simula los AS5600 en el modo 10–90 % (330–2970 mV), muestras cada ~1 ms con
@@ -106,7 +106,7 @@ void pruebaVelocidadConstante()
 
 void pruebaRuidoEnReposo()
 {
-    // Ruido del registro del 2026-11-28: 11 a 23 mV de pico a pico en 20 s.
+    // Ruido medido en el robot: 11 a 23 mV de pico a pico en 20 s.
     EncoderVelocity ev(configBase());
     const double w[3] = {0.0, 0.0, 0.0};
     double ang[3] = {2.0, 3.0, 4.0};
@@ -124,7 +124,7 @@ void pruebaRuidoEnReposo()
     }
     const double rms = std::sqrt(suma2 / n);
     std::printf("ruido en reposo con +-6 mV: velocidad RMS %.2f rad/s, maxima %.2f rad/s\n", rms, maximo);
-    revisar(rms < 0.4, "ruido en reposo por debajo del criterio del plan (0,4 rad/s)");
+    revisar(rms < 0.4, "ruido en reposo por debajo del criterio (0,4 rad/s)");
     revisar(std::fabs(ev.wheel(0).position_rad) < 0.1, "en reposo el giro acumulado no deriva");
 }
 
@@ -191,7 +191,7 @@ void pruebaResincronizar()
 
 }  // namespace
 
-// P6b: tras 15 minutos a ~10 rad/s (~9 000 rad), turns + turn_rad sigue el giro
+// Tras 15 minutos a ~10 rad/s (~9 000 rad), turns + turn_rad sigue el giro
 // real con el error de un paso del ADC; position_rad (float) redondea cada suma.
 void pruebaPosicionLarga()
 {

@@ -37,7 +37,7 @@ medidor_t g_med_periodo = MEDIDOR("periodo", "Periodo entre ISR del gptimer (con
 medidor_t g_med_duracion = MEDIDOR("duracion", "Duracion del trabajo de T_ctrl (contador de ciclos)", 240, 0);
 medidor_t g_med_cap_periodo = MEDIDOR("cap_periodo", "Periodo en el pin de medida (captura MCPWM)", 80, 900);
 medidor_t g_med_cap_ancho = MEDIDOR("cap_ancho", "Ancho del pulso en el pin de medida (captura MCPWM)", 80, 0);
-/* T_imu (P4c): inicio en casillas de 10 us (hasta 2 ms) y tiempo entre muestras en casillas de 100 us
+/* T_imu: inicio en casillas de 10 us (hasta 2 ms) y tiempo entre muestras en casillas de 100 us
  * (hasta 20 ms; la TM151 de Striker 1 envia una cada ~11 ms). */
 medidor_t g_med_imu_inicio = MEDIDOR_ANCHO("imu_inicio", "T_imu: de su liberacion al inicio de su trabajo", 1, 0, 10);
 medidor_t g_med_imu_dt =

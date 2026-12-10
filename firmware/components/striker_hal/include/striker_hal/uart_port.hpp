@@ -3,7 +3,7 @@
 // Envuelve el driver de UART de ESP-IDF para un sensor que responde a
 // solicitudes o que envía datos por su cuenta (la TM151 de Striker 1 hace
 // las dos cosas). Un solo dueño: lo usa una sola tarea (T_imu), así que no
-// lleva mutex (Entrega 1, sección 3.5.1).
+// lleva mutex.
 //
 // Dónde corre la interrupción: ESP-IDF la instala en el núcleo que llama a
 // open(). Striker v3 lo llama desde app_main (Core 0): así la interrupción de

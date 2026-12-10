@@ -1,9 +1,9 @@
 /*
- * Striker v3 - metricas de un escalon de velocidad de una rueda (P5a).
+ * Striker v3 - metricas de un escalon de velocidad de una rueda.
  *
  * Calcula, sobre lo que registro T_ctrl (la medida que vio el PID y su
- * salida, una muestra por ms desde que empezo el escalon), lo que pide el
- * plan 5.1: sobrepaso, error en estado estable y tiempo de subida, ademas del
+ * salida, una muestra por ms desde que empezo el escalon), el sobrepaso, el
+ * error en estado estable y el tiempo de subida, ademas del
  * tiempo de establecimiento, el ruido y cuanto tiempo la salida estuvo en el
  * limite. Separada del hardware para probarla en la PC (test/test_escalon.c).
  *
@@ -26,7 +26,7 @@
 extern "C" {
 #endif
 
-/* Criterios del plan 5.1. */
+/* Criterios de aceptacion del escalon. */
 #define ESCALON_SOBREPASO_MAX_PCT 20.0f
 #define ESCALON_ERROR_MAX_PCT 5.0f
 #define ESCALON_SUBIDA_MAX_MS 300
@@ -59,7 +59,7 @@ typedef struct {
 bool escalon_metricas(const int16_t *medida, const int16_t *salida, uint32_t n, float escala, float consigna,
                       float limite, escalon_metricas_t *m);
 
-/* Cumple cada criterio del plan 5.1? */
+/* Cumple cada criterio? */
 bool escalon_cumple_sobrepaso(const escalon_metricas_t *m);
 bool escalon_cumple_error(const escalon_metricas_t *m);
 bool escalon_cumple_subida(const escalon_metricas_t *m);

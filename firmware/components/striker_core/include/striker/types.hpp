@@ -1,10 +1,10 @@
 // Tipos de datos comunes de Striker v3.
 //
-// Contrato de diseño de la Entrega 1 (docs/striker_v3/02_arquitectura_capas.md).
+// Contrato entre las capas del firmware.
 // Reglas que cumple todo este archivo:
 //  - Unidades del SI en todos los campos, indicadas con un sufijo:
 //    _m, _m_s, _m_s2, _rad, _rad_s, _s, _us, _v, _pct.
-//  - Solo float (32 bits): la FPU del ESP32-S3 no hace double (hallazgo N1).
+//  - Solo float (32 bits): la FPU del ESP32-S3 no hace double.
 //  - Todas las estructuras son trivialmente copiables, para poder pasarlas por
 //    colas de FreeRTOS (que copian bytes) y guardarlas en NVS.
 //  - Nada usa memoria dinámica.
@@ -135,7 +135,7 @@ struct WheelGains {
 };
 
 /// Muestra de 1 kHz para el servidor de autotuning. Mismo formato de 64 bytes
-/// que robot_sample_t de bench_pid_autotuning (telemetry.h), para no cambiar
+/// que robot_sample_t del firmware del banco de autotuning, para no cambiar
 /// el protocolo TCP ni los modelos LSTM entrenados.
 struct AutotuneSample {
     std::uint32_t timestamp_ms{};
@@ -146,7 +146,7 @@ struct AutotuneSample {
 static_assert(sizeof(AutotuneSample) == 64, "debe coincidir con robot_sample_t (64 B)");
 
 // ---------------------------------------------------------------------------
-// Rutas parametrizables (las envía la app web; el formato de red es de la sección 5)
+// Rutas parametrizables (las envía la estación web; formato en docs/protocolo_udp.md)
 // ---------------------------------------------------------------------------
 
 enum class RouteType : std::uint8_t { Line, Circle, FigureEight, Waypoints };

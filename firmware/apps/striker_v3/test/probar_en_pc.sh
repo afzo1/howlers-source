@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Pruebas en la PC (sin placa) de striker_v3: el lector del protocolo UDP/JSON,
 # el puente C de la maquina de modos, el modelo de pulsos de los ESC, las
-# ordenes de prueba de motor y las metricas del escalon de velocidad (P5a). Necesita gcc y g++ (Linux, WSL o macOS con las
-# herramientas de linea de comandos).
+# ordenes de prueba de motor y las metricas del escalon de velocidad.
+# Necesita gcc y g++ (Linux, WSL o macOS con las herramientas de linea de comandos).
 #
 # Uso: firmware/apps/striker_v3/test/probar_en_pc.sh
 set -euo pipefail
@@ -10,7 +10,7 @@ set -euo pipefail
 aqui="$(cd "$(dirname "$0")" && pwd)"
 app="$(cd "$aqui/.." && pwd)"
 core="$(cd "$app/../../components/striker_core/include" && pwd)"
-bldc="$(cd "$app/../../components/actuators/bldc_pwm/include" && pwd)"
+bldc="$(cd "$app/../../components/bldc_pwm/include" && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 

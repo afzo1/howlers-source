@@ -1,20 +1,20 @@
-// Striker v3 - motores para el código en C (P4a y P5a). Ver motores.h.
+// Striker v3 - motores para el código en C. Ver motores.h.
 //
 // Raíz de composición de los motores: crea el objeto EscMotors del robot
 // elegido (robot.cpp) y los PID de rueda (striker::PidExt), y los usa a través
 // de su tipo concreto (clases final), así que las llamadas del lazo de T_ctrl
 // son directas y quedan en IRAM.
 //
-// PID de rueda (P5a, D35). La medida es la del banco de autotuning: la
+// PID de rueda. La medida es la del banco de autotuning: la
 // velocidad de EncoderVelocity (filtro de 0,99) pasa por un segundo filtro de
-// primer orden de 10 Hz (bench_pid_autotuning, control_main.c, vTaskControl), y
+// primer orden de 10 Hz (vTaskControl del banco), y
 // el PID es la forma discreta de pid_ext con Ts = 1 ms. Diferencias con el
 // banco, todas de seguridad: la salida queda entre 0 y +límite (o entre
 // -límite y 0) en vez de ±80 %, así que una rueda nunca cambia de sentido
 // durante un escalón; la orden dura lo pedido (≤ 5 s); y si la rueda no sigue
 // la consigna con la salida en el límite durante 500 ms, se detiene.
 //
-// Autotuning (P5b, D38): la orden ORDEN_AUTOTUNE recorre la trayectoria de
+// Autotuning: la orden ORDEN_AUTOTUNE recorre la trayectoria de
 // excitación del banco (striker_domain/excitation_trajectory.hpp) con los PID
 // de las tres ruedas y pone una muestra de 64 B por ms en sb_autotune, sin
 // esperar, para T_autotune. La salida va de -límite a +límite (la consigna
@@ -48,7 +48,7 @@ striker::EscMotors s_motores{kRobotElegido};
 bool s_inicio_ok = true;
 Status s_error = Status::Ok;
 
-// --- PID de rueda (P5a). Solo T_ctrl toca esto, salvo donde se dice. ---
+// --- PID de rueda. Solo T_ctrl toca esto, salvo donde se dice. ---
 // exp(-2π · 10 Hz · 1 ms): el segundo filtro del banco (control_main.c, con
 // PI = 3,14159 como allí).
 constexpr float kBetaPid = 0.93910146f;
@@ -72,7 +72,7 @@ constexpr striker::StallDetector::Config kAtascoEscalon{kAtascoMs, kAtascoGracia
                                                         kAtascoFraccion, 0.1f};
 constexpr striker::StallDetector::Config kAtascoAutotune{kAtascoAutotuneMs, kAtascoGraciaMs, kAtascoFraccionSalida,
                                                          kAtascoFraccion, kAtascoConsignaMin};
-// Navegación (P6b): consignas de T_nav con más de 30 ms → cero (E1, fallas);
+// Navegación: consignas de T_nav con más de 30 ms → cero;
 // 200 ms seguidos sin consignas → fin de la orden. Atasco como en el autotuning.
 constexpr std::int64_t kNavVencidaUs = 30000;
 constexpr std::uint32_t kNavSinConsignaMs = 200;
@@ -89,7 +89,7 @@ float s_e2[3];
 striker::StallDetector s_at_atasco[3];
 std::uint32_t s_nav_sin_consigna;  // ms seguidos con la consigna vencida (solo T_ctrl)
 // Lo que ve y aplica el PID de cada rueda en Teleop y Ruta, para el registro de
-// T_nav, y el ultimo atasco (P6b). Floats de 32 bits: su lectura no se parte.
+// T_nav, y el ultimo atasco. Floats de 32 bits: su lectura no se parte.
 volatile float s_nav_medida[3];
 volatile float s_nav_salida[3];
 volatile std::int32_t s_atasco_rueda = -1;
@@ -97,7 +97,7 @@ volatile float s_atasco_r;
 volatile float s_atasco_y;
 volatile float s_atasco_u;
 std::uint32_t s_nav_vencidas;      // ms con la consigna vencida en la orden
-// Ultima consigna vencida (P7, 7.5): la escribe T_ctrl con un seqlock
+// Ultima consigna vencida (7.5): la escribe T_ctrl con un seqlock
 // (s_venc_seq impar mientras la cambia); la consola la copia.
 volatile std::int64_t s_venc_ultima_us;
 volatile std::int64_t s_venc_us;
@@ -110,7 +110,7 @@ volatile std::uint32_t s_at_perdidas = 0;
 // seqlock (s_reg_seq impar mientras T_ctrl la cambia). En RAM interna (30 KB
 // con 5 s), como todo lo que toca el lazo. s_reg_giro es el giro de la rueda
 // desde el inicio, sin filtrar: un salto de la medida se ve ahí en una sola
-// muestra, y un giro de verdad, como una curva (P5b, punto 4 de la guía 9).
+// muestra, y un giro de verdad, como una curva.
 std::int16_t s_reg_med[kRegMax];
 std::int16_t s_reg_sal[kRegMax];
 std::int16_t s_reg_giro[kRegMax];
@@ -309,7 +309,7 @@ void IRAM_ATTR pasoAutotune(std::uint32_t ahora_ms, float pct[3])
     }
 }
 
-// Teleop y Ruta (P6b): el PID de cada rueda hacia la consigna de T_nav.
+// Teleop y Ruta: el PID de cada rueda hacia la consigna de T_nav.
 void IRAM_ATTR pasoNav(float pct[3])
 {
     float lim = s_prueba.limite_pct;

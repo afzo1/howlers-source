@@ -1,4 +1,4 @@
-// Prueba en la PC de ExcitationTrajectory (P5b, D38): la compara con
+// Prueba en la PC de ExcitationTrajectory: la compara con
 // mov_calculation.c del banco, compilado tal cual y llamado tres veces por ms
 // como lo hacen sus tres tareas de control.
 #include <cmath>

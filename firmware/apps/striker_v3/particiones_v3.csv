@@ -1,4 +1,4 @@
-# Striker v3 - tabla de particiones para la flash de 16 MB (Entrega 1, seccion 4.6).
+# Striker v3 - tabla de particiones para la flash de 16 MB.
 # Nombre,     Tipo, Subtipo,  Desplazamiento, Tamano
 nvs,          data, nvs,      0x9000,   0x6000
 phy_init,     data, phy,      0xf000,   0x1000

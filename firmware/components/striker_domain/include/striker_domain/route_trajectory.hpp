@@ -1,4 +1,4 @@
-// Rutas de la demostración (P6b, plan 6.5 y 6.6): la referencia de pose y de
+// Rutas de la demostración: la referencia de pose y de
 // velocidad en función del tiempo para una recta, un círculo, un ocho o una
 // lista de puntos.
 //

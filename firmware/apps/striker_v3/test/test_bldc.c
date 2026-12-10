@@ -1,11 +1,11 @@
 /*
- * Pruebas en la PC del modelo de pulsos de los ESC (bldc_pwm.h, P4a).
+ * Pruebas en la PC del modelo de pulsos de los ESC (bldc_pwm.h).
  *
  * 1. Con el modelo de Striker 1 (paso de 20 us) da exactamente lo mismo que
- *    striker_hw_test (robot_throttle_pulse_us) y que el driver viejo
- *    (bldc_pwm v1: (uint8_t)(duty * 85 / 100) + 35 milesimas de 20 ms) para
- *    0 a 100 %, y los valores de la tabla del plan (860, 1040, 1200, 2400 us).
- * 2. Con el modelo de Striker 2 tambien coincide con striker_hw_test.
+ *    la formula con que se probaron los motores del robot y que el driver
+ *    original ((uint8_t)(duty * 85 / 100) + 35 milesimas de 20 ms) para
+ *    0 a 100 %, y los valores conocidos (860, 1040, 1200, 2400 us).
+ * 2. Con el modelo de Striker 2 tambien coincide con la formula de prueba.
  * 3. Saturacion, cero, negativos y NaN dan parada o 100 %; nunca un ancho
  *    fuera del rango.
  * 4. Con paso de 1 us el ancho crece de a 17 us por punto y nunca baja.
@@ -26,21 +26,21 @@ static int g_fallas = 0;
         }                                                             \
     } while (0)
 
-/* striker_hw_test, robot_config.c: robot_throttle_pulse_us() */
-static int hw_test_s1(int pct)
+/* Formula con que se probaron los motores de cada robot. */
+static int prueba_s1(int pct)
 {
     int mapped = (int)((float)pct * 85.0f / 100.0f) + 35;
     return 20 * mapped;
 }
 
-static int hw_test_s2(int pct)
+static int prueba_s2(int pct)
 {
     int mapped = (int)((float)pct * 70.0f / 100.0f + 50.0f);
     return 20 * mapped;
 }
 
-/* components/actuators/bldc_pwm/v1_striker1/bldc_pwm.c: bldc_set_duty() con
- * MIN_PWM_CAL = 35 y MAX_PWM_CAL = 120, periodo de 20 000 ticks de 1 us. */
+/* Driver original de Striker 1, bldc_set_duty() con MIN_PWM_CAL = 35 y
+ * MAX_PWM_CAL = 120, periodo de 20 000 ticks de 1 us. */
 static int driver_viejo_s1(int duty)
 {
     unsigned mapped = (unsigned char)((float)duty * (float)(120 - 35) / (float)100) + 35;
@@ -55,9 +55,9 @@ int main(void)
 
     /* 1 y 2 */
     for (int p = 0; p <= 100; p++) {
-        REVISAR(bldc_ancho_acelerador_us(&s1, (float)p) == hw_test_s1(p));
+        REVISAR(bldc_ancho_acelerador_us(&s1, (float)p) == prueba_s1(p));
         REVISAR(bldc_ancho_acelerador_us(&s1, (float)p) == driver_viejo_s1(p));
-        REVISAR(bldc_ancho_acelerador_us(&s2, (float)p) == hw_test_s2(p));
+        REVISAR(bldc_ancho_acelerador_us(&s2, (float)p) == prueba_s2(p));
     }
     REVISAR(bldc_ancho_acelerador_us(&s1, 0.0f) == 700);
     REVISAR(bldc_ancho_acelerador_us(&s1, 10.0f) == 860);
@@ -106,7 +106,7 @@ int main(void)
     REVISAR(!bldc_modelo_valido(&malo, 20000));
 
     if (g_fallas == 0) {
-        printf("test_bldc: todo bien (modelo de S1 igual a striker_hw_test y al driver viejo en 0..100 %%)\n");
+        printf("test_bldc: todo bien (modelo de S1 igual a la formula de prueba y al driver original en 0..100 %%)\n");
     }
     return g_fallas == 0 ? 0 : 1;
 }

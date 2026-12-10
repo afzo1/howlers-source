@@ -1,4 +1,4 @@
-// Cinemática de un robot de 3 ruedas omnidireccionales (P6b).
+// Cinemática de un robot de 3 ruedas omnidireccionales.
 //
 // Marco del cuerpo: x hacia el frente, y hacia la izquierda y z hacia arriba;
 // el giro antihorario visto desde arriba es positivo, como el rumbo de la TM151.

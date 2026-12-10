@@ -1,4 +1,4 @@
-// Striker v3 - detector de atasco de una rueda (P5b). Ver stall_detector.hpp.
+// Striker v3 - detector de atasco de una rueda. Ver stall_detector.hpp.
 #include "striker_domain/stall_detector.hpp"
 
 namespace striker {

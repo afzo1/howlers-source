@@ -1,6 +1,5 @@
 // Prueba en la PC de PidExt (striker_domain/pid_ext.hpp) contra pid_ext.c del
-// banco de autotuning (components/control/pid_lib/autotuning_rnn), compilado
-// tal cual: las salidas deben tener los mismos bits, paso a paso.
+// banco de autotuning (copia en referencia/), compilado tal cual: las salidas deben tener los mismos bits, paso a paso.
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -40,7 +39,7 @@ bool mismosBits(float a, float b)
     return std::memcmp(&a, &b, sizeof(a)) == 0;
 }
 
-// Un bloque del banco, configurado como en bench_pid_autotuning/main/control_main.c.
+// Un bloque del banco, configurado como en el control_main.c del banco.
 pid_block_handle_t bloqueBanco(float kp, float ki, float kd, float lim)
 {
     pid_config_t c;
@@ -99,7 +98,7 @@ Resultado comparar(float kp, float ki, float kd, float lim, int pasos, bool cons
 
 void pruebaIgualAlBanco()
 {
-    // Ganancias del plan (5.1) y del modo clásico del autotuning (plan 5.3), con el
+    // Ganancias del banco y del modo clásico del autotuning, con el
     // límite del banco (±80) y el de v3 (±30).
     const float casos[][4] = {
         {2.7f, 0.0025f, 0.0025f, 80.0f}, {2.5f, 0.002f, 0.003f, 30.0f}, {8.38f, 0.05f, 0.008f, 80.0f},
@@ -170,7 +169,7 @@ void pruebaArgumentos()
 
 }  // namespace
 
-// Qué hace la forma discreta con las ganancias (README de striker_v3, P5a):
+// Qué hace la forma discreta con las ganancias:
 // con un error constante e, la salida salta a ~Kp·e y después sube cada paso
 // (2 + βTs)·Ki/β + 4·Kd/Ts por e (= 6·Ki + 4·Kd con β = 0,4 y Ts = 1): Ki y Kd
 // suman acción integral. Y a la frecuencia más alta (error que alterna de

@@ -1,7 +1,6 @@
-// Striker v3 - trayectoria de excitación del autotuning (P5b, D38).
+// Striker v3 - trayectoria de excitación del autotuning.
 //
-// Es la del banco de autotuning (bench_pid_autotuning, control_main.c,
-// movements[]): cuatro tramos en velocidad del cuerpo (cm/s), que la
+// Es la del banco de autotuning (movements[] de su control_main.c): cuatro tramos en velocidad del cuerpo (cm/s), que la
 // cinemática del banco (mov_calculation.c, cal_lin_to_ang_velocity) pasa a
 // consignas de rueda en rad/s, en el orden del banco: 0 = R, 1 = L, 2 = B.
 //   1. Recto hacia adelante a 12 cm/s con ángulo de 90°: (vx, vy) = (-12, 0).

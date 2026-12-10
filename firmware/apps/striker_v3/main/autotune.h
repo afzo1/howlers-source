@@ -1,5 +1,5 @@
 /*
- * Striker v3 - T_autotune: cliente del servidor de autotuning (P5b, D38).
+ * Striker v3 - T_autotune: cliente del servidor de autotuning.
  *
  * T_supervisor dirige la sesion; T_autotune (Core 0, prioridad 10) habla con
  * python_server.py (o data_logger_server.py) por TCP con autotune_client:

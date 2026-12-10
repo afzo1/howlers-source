@@ -1,8 +1,8 @@
 /*
- * Striker v3 - parametros en la flash (NVS), P5b segunda parte.
+ * Striker v3 - parametros en la flash (NVS).
  *
  * Usa la particion "nvs_striker" (64 KB, particiones_v3.csv), aparte de la
- * "nvs" del WiFi. Por ahora guarda las ganancias del PID de cada rueda. Quien
+ * "nvs" del WiFi. Guarda las ganancias del PID de cada rueda. Quien
  * llama que:
  *   app_main:     almacen_iniciar(), antes de crear las tareas.
  *   T_supervisor: almacen_cargar_ganancias() al arrancar; en Idle, con los

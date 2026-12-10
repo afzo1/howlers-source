@@ -1,8 +1,8 @@
 // Pruebas en la PC del detector de atasco (striker_domain/stall_detector.hpp).
 //
-// Casos armados a mano y, con datos reales, el bloqueo de la rueda L en la
-// guía 11 (sesión 4, pasada 1): la regla anterior no cortaba y esta sí.
-// Uso: prueba_stall_detector <datos/atasco_guia11_rueda_l.csv>
+// Casos armados a mano y, con datos reales, un bloqueo de la rueda L contra una
+// pared durante el autotuning: la regla anterior no cortaba y esta sí.
+// Uso: prueba_stall_detector <datos/atasco_rueda_l.csv>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -72,13 +72,13 @@ void pruebaCasos()
     d.reset();
     REVISAR(d.count() == 0 && !d.tripped(), "reset() borra la cuenta");
 
-    // El ruido baja la salida a 49,9 % cada pocos ms (lo que pasó en la guía 11): igual avisa.
+    // El ruido baja la salida a 49,9 % cada pocos ms (pasó en el robot): igual avisa.
     n = pasosHastaAviso(d, 50.0f, 3000, [](std::uint32_t k, float& u, float& r, float& y) {
         u = (k % 7 == 0) ? 49.9f : 50.0f;
         r = 4.26f;
         y = (k % 5 == 0) ? 0.12f : -0.05f;
     });
-    REVISAR(n == 1000, "con el ruido de la guia 11: aviso en %u ms (esperado 1000)", n);
+    REVISAR(n == 1000, "con el ruido real de la salida: aviso en %u ms (esperado 1000)", n);
 
     // Huecos de 40 ms sin atasco (menos que la gracia): la cuenta sigue.
     d.reset();
@@ -135,10 +135,10 @@ void pruebaCasos()
     REVISAR(n == 1000, "consigna negativa y rueda al reves: aviso en %u ms (esperado 1000)", n);
 }
 
-// El bloqueo real de la guía 11: la medida de L (del CSV) y su consigna, que es la
+// El bloqueo real: la medida de L (del CSV) y su consigna, que es la
 // trayectoria del banco a escala 0,5, pasan por el PID de esa pasada (las ganancias
 // de la sesión 3) con el límite de 50 %.
-void pruebaGuia11(const char* ruta)
+void pruebaBloqueoReal(const char* ruta)
 {
     std::FILE* f = std::fopen(ruta, "r");
     REVISAR(f != nullptr, "no se pudo abrir %s", ruta);
@@ -185,9 +185,9 @@ void pruebaGuia11(const char* ruta)
         vieja_max = (vieja > vieja_max) ? vieja : vieja_max;
     }
     REVISAR(aviso_ms >= 3200 && aviso_ms <= 4600,
-            "bloqueo de la guia 11: aviso a los %u ms de la pasada (esperado entre 3200 y 4600)", aviso_ms);
+            "bloqueo real: aviso a los %u ms de la pasada (esperado entre 3200 y 4600)", aviso_ms);
     REVISAR(vieja_max < 1000, "la regla anterior tampoco cortaria aqui (llego a %u ms)", vieja_max);
-    std::printf("guia 11, rueda L bloqueada: corta a los %.2f s (la regla anterior llegaba a %u ms de 1000)\n",
+    std::printf("rueda L bloqueada: corta a los %.2f s (la regla anterior llegaba a %u ms de 1000)\n",
                 aviso_ms / 1000.0, vieja_max);
 }
 
@@ -196,11 +196,11 @@ void pruebaGuia11(const char* ruta)
 int main(int argc, char** argv)
 {
     if (argc != 2) {
-        std::printf("uso: %s <datos/atasco_guia11_rueda_l.csv>\n", argv[0]);
+        std::printf("uso: %s <datos/atasco_rueda_l.csv>\n", argv[0]);
         return 2;
     }
     pruebaCasos();
-    pruebaGuia11(argv[1]);
+    pruebaBloqueoReal(argv[1]);
     if (s_fallas) {
         std::printf("stall_detector: %d de %d revisiones FALLARON\n", s_fallas, s_revisiones);
         return 1;

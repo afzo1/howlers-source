@@ -3,9 +3,10 @@
  *
  * El PID es la forma discreta de pid_ext que usa el banco de autotuning
  * (cal_type PID_CAL_TYPE_DISCRETE, beta 0,4, sample_time 1, salida en +-80):
- * firmware/components/control/pid_lib/autotuning_rnn/pid_ext.c, funcion
- * pid_calc_discrete. El filtro del encoder es el de velocidad del banco
- * (beta = exp(-2*pi/100)), con el angulo en cuentas del AS5600 (0..4095).
+ * pid_calc_discrete en pid_ext.c (hay una copia en
+ * firmware/components/striker_domain/test/referencia/). El filtro del
+ * encoder es el de velocidad del banco (beta = exp(-2*pi/100)), con el
+ * angulo en cuentas del AS5600 (0..4095).
  *
  * Q16.16: entero de 32 bits con 16 bits enteros y 16 fraccionarios
  * (resolucion 1/65536 = 1,5e-5).

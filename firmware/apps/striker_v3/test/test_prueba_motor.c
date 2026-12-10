@@ -1,11 +1,11 @@
 /*
- * Pruebas en la PC de las ordenes de prueba de motor (main/prueba_motor.c, P4a).
+ * Pruebas en la PC de las ordenes de prueba de motor (main/prueba_motor.c).
  *
  * Simula T_ctrl activacion por activacion (1 ms) y revisa las reglas de
  * seguridad: la orden dura exactamente lo pedido, solo se aplica armado,
  * termina al desarmar y nunca se retoma, una orden nueva reemplaza a la vieja,
  * una vacia solo cancela, el corte de T_ctrl la termina, y el reloj puede dar
- * la vuelta (2^32 ms) sin problema. Ordenes de velocidad (P5a): las mismas
+ * la vuelta (2^32 ms) sin problema. Ordenes de velocidad: las mismas
  * reglas, la potencia en 0 (la pone el PID), el aviso de inicio, las mal
  * formadas no se aplican y el fin por atasco.
  */
@@ -242,7 +242,7 @@ int main(void)
         REVISAR(p.fin_seq == 61 && p.fin_motivo == PM_FIN_REEMPLAZADA);
     }
 
-    /* 11. Autotuning (P5b): mismas reglas; la potencia la calcula T_ctrl. Se
+    /* 11. Autotuning: mismas reglas; la potencia la calcula T_ctrl. Se
      * aplica solo armada, dura lo pedido y la corta el desarmado; con escala o
      * limite fuera de rango no se aplica. */
     {
@@ -273,7 +273,7 @@ int main(void)
         }
     }
 
-    /* P6b: orden de Teleop y Ruta. Solo pide un limite valido; dura lo pedido
+    /* Orden de Teleop y Ruta. Solo pide un limite valido; dura lo pedido
      * y se descarta desarmada; un limite malo nunca mueve nada. */
     {
         prueba_motor_t p = {0};
@@ -304,7 +304,7 @@ int main(void)
         REVISAR(!prueba_motor_paso(&p, &n, true, t++, pct) && p.fin_seq == 100 && p.fin_motivo == PM_FIN_SIN_CONSIGNA);
     }
 
-    /* P6a: teleop por la red. "prolongar" alarga la ORDEN_NAV activa sin
+    /* Teleop por la red. "prolongar" alarga la ORDEN_NAV activa sin
      * reiniciarla y nunca empieza una orden. */
     {
         prueba_motor_t p = {0};

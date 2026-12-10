@@ -1,15 +1,11 @@
 /*
  * Striker v3 - firmware unificado para Striker 1 y Striker 2 (ESP32-S3).
  *
- * Estado actual (P4c): todas las tareas de la Entrega 1, el lazo de 1 kHz
- * despertado por el gptimer, la medicion de tiempos, las primitivas entre
- * tareas, la maquina de modos, el enlace WiFi con latido, el driver de los
- * ESC, los encoders leidos por el ULP-RISC-V, que ademas vigila el lazo, y la
- * IMU TM151 por UART. Los pines de motor, el ADC y la UART de la IMU solo se
- * configuran si se elige un robot en menuconfig (por defecto, ninguno); los
- * ESC arrancan con pulsos de parada.
- * Un motor solo se mueve con el comando "motor", en modo calibracion, con
- * limite de potencia y de tiempo. Teleop, Ruta y Autotune no mueven nada.
+ * Arranque: consola, NVS, pila de red, ULP con los encoders, IMU, navegacion
+ * y las tareas de FreeRTOS (tareas.c). Los pines de motor, el ADC y la UART de
+ * la IMU solo se configuran si se elige un robot en menuconfig (por defecto,
+ * ninguno), y los ESC arrancan con pulsos de parada: ningun motor se mueve sin
+ * una orden explicita, y toda orden tiene limite de potencia y de tiempo.
  */
 #include <stdio.h>
 
@@ -45,11 +41,11 @@ static void iniciar_nvs(void)
 
 void app_main(void)
 {
-    printf("\nStriker v3 (P6b: navegacion). Robot de menuconfig: %s.\n", motores_robot_nombre());
+    printf("\nStriker v3. Robot de menuconfig: %s.\n", motores_robot_nombre());
     /* Driver de la consola (UART0) antes de que otra tarea imprima. */
     consola_preparar();
     iniciar_nvs();
-    almacen_iniciar(); /* P5b: "nvs_striker", para las ganancias */
+    almacen_iniciar(); /* particion "nvs_striker", para las ganancias */
     /* Pila de red y bucle de eventos: antes de las tareas que abren sockets. */
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
@@ -59,7 +55,7 @@ void app_main(void)
     /* UART de la IMU, tambien desde el Core 0: su interrupcion no retrasa la
      * activacion de T_ctrl en el Core 1. T_supervisor informa el resultado. */
     imu_iniciar();
-    nav_iniciar(); /* P6b: geometria, limites y registro de rutas en la PSRAM */
+    nav_iniciar(); /* geometria, limites y registro de rutas en la PSRAM */
     tareas_crear();
     printf("Escriba 'help' para ver los comandos.\n");
     consola_iniciar();

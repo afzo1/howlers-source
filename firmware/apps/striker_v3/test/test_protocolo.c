@@ -47,8 +47,8 @@ static void casos_validos(void)
     REVISAR(proto_parsear(con_ceros, sizeof(con_ceros) - 1, &m) == PROTO_OK && m.seq == 2);
 }
 
-/* P6a: vel, ruta y autotune con sus campos. */
-static void casos_p6a(void)
+/* vel, ruta y autotune con sus campos. */
+static void casos_movimiento(void)
 {
     mensaje_t m;
     REVISAR(leer("{\"t\":\"vel\",\"vx\":0.2,\"vy\":0,\"w\":-1.5e-3,\"seq\":4}", &m) == PROTO_OK && m.tipo == MSG_VEL &&
@@ -279,7 +279,7 @@ static void casos_azar(void)
 int main(void)
 {
     casos_validos();
-    casos_p6a();
+    casos_movimiento();
     casos_invalidos();
     casos_respuestas();
     casos_azar();

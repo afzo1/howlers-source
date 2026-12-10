@@ -1,5 +1,5 @@
 /*
- * Pruebas en la PC de las metricas de un escalon de velocidad (main/escalon.c, P5a).
+ * Pruebas en la PC de las metricas de un escalon de velocidad (main/escalon.c).
  *
  * Arma respuestas con resultado conocido, guardadas como las guarda T_ctrl
  * (enteros de 16 bits en centesimas, una muestra por ms), y revisa cada

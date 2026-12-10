@@ -1,5 +1,5 @@
 /*
- * Striker v3 - metricas de un escalon de velocidad (P5a). Ver escalon.h.
+ * Striker v3 - metricas de un escalon de velocidad. Ver escalon.h.
  * La llama T_supervisor cuando termina el escalon (fuera del lazo de T_ctrl).
  */
 #include "escalon.h"

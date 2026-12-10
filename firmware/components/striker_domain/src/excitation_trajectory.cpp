@@ -1,4 +1,4 @@
-// Striker v3 - trayectoria de excitación del autotuning (P5b, D38).
+// Striker v3 - trayectoria de excitación del autotuning.
 // Ver excitation_trajectory.hpp.
 #include "striker_domain/excitation_trajectory.hpp"
 

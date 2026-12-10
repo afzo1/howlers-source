@@ -23,10 +23,8 @@ struct EstimatorOutput {
     bool healthy{};             ///< false si la covarianza dejó de ser definida positiva.
 };
 
-/// Estimador de la pose del robot. Implementaciones previstas, sobre el código C
-/// de la suite de estimación (MaverickST/mobile-robot-estimation-suite):
-///  - EkfEstimator (por defecto): estado [x, y, psi, vx, vy, omega].
-///  - UkfEstimator: el mismo modelo con transformada unscented.
+/// Estimador de la pose del robot. Implementación: PoseEkf (striker_domain),
+/// un EKF con estado [x, y, theta, vx, vy, omega] y medidas escalares.
 /// Toda la memoria (estado, covarianza, temporales) es estática y se reserva
 /// en DRAM interna al construir el objeto.
 class IStateEstimator : public Interface {

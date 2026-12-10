@@ -4,7 +4,7 @@
  * Lector de JSON minimo, sin memoria dinamica: recorre el datagrama una vez,
  * guarda los campos que conoce (tabla CAMPOS) y salta los demas, aunque
  * traigan listas u objetos. Cualquier cosa que no sea un objeto JSON completo
- * se rechaza. Al final revisa solo los campos del tipo del mensaje (P6a: vel,
+ * se rechaza. Al final revisa solo los campos del tipo del mensaje (vel,
  * ruta y autotune): faltantes, repetidos, de otra clase o fuera de rango.
  */
 #include <math.h>

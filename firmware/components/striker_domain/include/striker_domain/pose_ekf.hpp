@@ -1,4 +1,4 @@
-// Estimador de la pose del robot (P6b): filtro de Kalman extendido (EKF) de 6
+// Estimador de la pose del robot: filtro de Kalman extendido (EKF) de 6
 // estados en float, en el marco del campo (x, y y θ antihorario, como el rumbo
 // de la TM151).
 //

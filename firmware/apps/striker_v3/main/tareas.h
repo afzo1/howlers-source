@@ -1,6 +1,6 @@
 /*
- * Striker v3 - tareas de FreeRTOS (Entrega 1, seccion 3: nucleos, prioridades
- * y periodos). Todas se crean de forma estatica y fijadas a su nucleo.
+ * Striker v3 - tareas de FreeRTOS: nucleos, prioridades y periodos. Todas se
+ * crean de forma estatica y fijadas a su nucleo.
  */
 #pragma once
 
@@ -55,7 +55,7 @@ extern reg_perdida_t g_reg_perdidas[REG_PERDIDAS];
 extern volatile uint32_t g_reg_perdidas_n; /* total escrito; el ultimo esta en (n - 1) % REG_PERDIDAS */
 
 /* Comando "prueba_perdidas": T_ctrl se detiene una vez lo justo para perder
- * esa cantidad de activaciones (1 a 5). Solo P3b, sin motores. */
+ * esa cantidad de activaciones (1 a 5), para probar la reaccion a las perdidas. */
 extern volatile uint32_t g_prueba_perdidas;
 
 /* Tramas de telemetria que no cupieron en mbuf_telemetry (las cuenta T_nav). */

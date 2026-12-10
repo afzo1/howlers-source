@@ -1,4 +1,4 @@
-// Striker v3 - encoders y vigilante del ULP para el código en C (P4b). Ver encoders.h.
+// Striker v3 - encoders y vigilante del ULP para el código en C. Ver encoders.h.
 //
 // Raíz de composición de los encoders: arranca el ULP con los canales del
 // robot elegido (robot.cpp) y usa el estimador de striker_domain por su tipo
@@ -25,10 +25,10 @@ extern const std::uint8_t ulp_main_bin_end[] asm("_binary_ulp_main_bin_end");
 namespace {
 
 constexpr float kDosPi = 6.28318530718f;
-constexpr std::uint32_t kRondaUs = 250;     // sección 4.8.3 del informe
-constexpr std::uint32_t kAvisoMs = 60;      // vigilante: aviso (4.8.6)
+constexpr std::uint32_t kRondaUs = 250;     // una ronda del ULP
+constexpr std::uint32_t kAvisoMs = 60;      // vigilante: aviso
 constexpr std::uint32_t kReinicioMs = 100;  // vigilante: reinicio sin confirmación
-constexpr std::uint32_t kSinRondaMs = 2;    // UlpLost (sección 3.10)
+constexpr std::uint32_t kSinRondaMs = 2;    // UlpLost: 2 ms sin ronda nueva
 constexpr std::uint32_t kPeriodoEstadoMs = 10;  // mb_wheel_state, cada 10 ms
 
 striker::EncoderVelocity::Config configDelRobot()
@@ -63,7 +63,7 @@ struct MedidaEnCurso {
     float pos_cola[ENC_N];
     // Ciclos del ULP de la muestra con que empieza la cola. Antes se sumaba el
     // tiempo en un float de µs: tras ~4,8 h encendida, sumar 1000 µs ya no lo
-    // cambiaba y la media salía disparatada (registro 2026-11-29_p5a_ajuste).
+    // cambiaba y la media salía disparatada.
     std::uint32_t t_cola_ciclos;
     std::uint16_t mv_min[ENC_N];
     std::uint16_t mv_max[ENC_N];
@@ -116,7 +116,7 @@ void IRAM_ATTR seguirOrden(std::uint32_t ahora_ms, std::uint32_t seq, std::uint3
     }
     if (seq != 0 && s_med.seq == 0) {
         s_med.seq = seq;
-        s_med.t_cola_ms = ahora_ms + restante_ms / 4;  // sin el primer cuarto, como striker_hw_test
+        s_med.t_cola_ms = ahora_ms + restante_ms / 4;  // sin el primer cuarto: el arranque
         s_med.en_cola = false;
         for (int i = 0; i < ENC_N; i++) {
             s_med.pos_ini[i] = pos[i];

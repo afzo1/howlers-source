@@ -1,4 +1,4 @@
-// Striker v3 - detector de atasco de una rueda (P5b).
+// Striker v3 - detector de atasco de una rueda.
 //
 // Una rueda está atascada si, a la vez:
 //   - la consigna pide al menos `consigna_min` (rad/s),
@@ -8,13 +8,13 @@
 // Cuenta los milisegundos en esa condición y avisa al llegar a `tiempo_ms`. El
 // contador solo vuelve a cero después de `gracia_ms` seguidos sin la condición.
 //
-// Por qué así (guía 11, en el piso): la rueda L quedó bloqueada 2,4 s con la
+// Por qué así: en el piso, la rueda L quedó bloqueada 2,4 s con la
 // salida en el límite de 50 % y la regla anterior no cortó. Exigía la salida
 // exactamente en el límite y volvía a cero con una sola muestra fuera: el ruido
 // de la medida baja la salida del PID a 49,9 % a ratos y el contador nunca
 // llegaba al tiempo. Con el 95 % del límite y la gracia, el mismo bloqueo corta
 // al segundo (test/prueba_stall_detector.cpp, con los datos de esa prueba) y
-// ninguna pasada en el soporte se acerca (máximo 336 ms de 1000 en la guía 10).
+// ninguna pasada en el soporte se acerca (máximo 336 ms de 1000).
 //
 // No usa ESP-IDF. En el ESP32-S3, sus métodos quedan en IRAM: T_ctrl llama a
 // update() cada 1 ms por rueda y a configure() al empezar cada orden.

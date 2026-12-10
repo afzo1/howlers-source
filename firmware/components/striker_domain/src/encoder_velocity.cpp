@@ -1,4 +1,4 @@
-// Striker v3 - ángulo y velocidad de cada rueda (P4b). Ver encoder_velocity.hpp.
+// Striker v3 - ángulo y velocidad de cada rueda. Ver encoder_velocity.hpp.
 #include "striker_domain/encoder_velocity.hpp"
 
 namespace striker {

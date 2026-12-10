@@ -7,9 +7,9 @@
 namespace striker {
 
 /// Controlador de una entrada y una salida, de periodo fijo.
-/// Implementación prevista: PidController, que reproduce la ecuación discreta
-/// de pid_ext (components/control/pid_lib/autotuning_rnn), la misma con la que
-/// se entrenaron los modelos LSTM del autotuning.
+/// Implementación: PidExt (striker_domain), que reproduce la ecuación discreta
+/// de pid_ext del banco de autotuning, la misma con la que se entrenaron los
+/// modelos LSTM del autotuning.
 class IController : public Interface {
 public:
     /// Periodo de muestreo y saturación de la salida. Se llama al configurar,
@@ -30,12 +30,10 @@ protected:
     ~IController() = default;
 };
 
-/// Estrategia de autosintonización. Implementaciones previstas:
-///  - RemoteLstmTuner: protocolo TCP binario de bench_pid_autotuning hacia
-///    python_server.py (puerto 8888), sin cambios, para reutilizar los modelos.
-///  - OnDeviceLstmTuner (opcional): inferencia en el ESP32-S3 con esp-nn; se
-///    decide con los resultados de la sección 5.
-/// La usa T_autotune (Core 0). Las muestras las produce T_ctrl a 1 kHz.
+/// Estrategia de autosintonización. Striker v3 no la implementa como clase: el
+/// autotuning lo hacen autotune.c y el componente autotune_client con el
+/// servidor de la PC (python_server.py, puerto 8888). Las muestras las produce
+/// T_ctrl a 1 kHz.
 class IGainTuner : public Interface {
 public:
     enum class State : std::uint8_t { Idle, Collecting, WaitingResult, Done, Failed };

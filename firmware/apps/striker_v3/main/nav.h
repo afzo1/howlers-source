@@ -1,5 +1,5 @@
 /*
- * Striker v3 - navegacion (P6b): T_nav cada 10 ms.
+ * Striker v3 - navegacion: T_nav cada 10 ms.
  *
  * - Odometria: giro de cada rueda en el ciclo (vueltas enteras mas el giro
  *   dentro de la vuelta, de encoders_estado) por la cinematica.
@@ -49,14 +49,14 @@ bool nav_fijar_geometria(float r_m, float l_m, char *err, size_t cap);
 void nav_patinaje(float *x_rad_m, float *y_rad_m);
 bool nav_fijar_patinaje(float x_rad_m, float y_rad_m, char *err, size_t cap);
 
-/* Prueba de seguridad del P7 (7.5, consigna vencida): T_nav deja de mandar
+/* Prueba de la consigna vencida: T_nav deja de mandar
  * consignas de rueda durante ms (de 50 a 1000), desde su siguiente ciclo. */
 void nav_congelar_consignas(uint32_t ms);
 
 /* Valida una ruta y la deja lista para el proximo modo Ruta; da su duracion. */
 bool nav_preparar_ruta(ruta_t tipo, float a, float b, float v, float *duracion_s, char *err, size_t cap);
 
-/* Ruta por puntos (P6a, de la red): n puntos (x, y, theta, t), el primero en
+/* Ruta por puntos (de la red): n puntos (x, y, theta, t), el primero en
  * (0, 0, 0) con t = 0. Igual que nav_preparar_ruta. */
 bool nav_preparar_puntos(const float (*pts)[4], int n, float *duracion_s, char *err, size_t cap);
 

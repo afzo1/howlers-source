@@ -1,6 +1,5 @@
 /*
- * striker_hal - encoders AS5600 leidos por el ULP-RISC-V y vigilante del lazo
- * (P4b). Diseno: docs/striker_v3/04_memoria_ulp.md, seccion 4.8.
+ * striker_hal - encoders AS5600 leidos por el ULP-RISC-V y vigilante del lazo.
  *
  * El ULP es el unico dueno del ADC1: lee los 3 encoders en cada ronda (250 us)
  * y publica la ronda en la memoria RTC lenta con un seqlock. La CPU nunca toca

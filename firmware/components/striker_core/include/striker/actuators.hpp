@@ -6,7 +6,7 @@
 
 namespace striker {
 
-/// Los tres ESC del robot. Implementación prevista: EscMotors, sobre MCPWM
+/// Los tres ESC del robot. Implementación: EscMotors (componente bldc_pwm), sobre MCPWM
 /// (un temporizador por motor, comparadores actualizados en el evento TEZ),
 /// con el modelo de pulsos de RobotConfig::esc_pulse.
 ///

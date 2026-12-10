@@ -1,5 +1,5 @@
 /*
- * Striker v3 - programa del ULP-RISC-V (P4b).
+ * Striker v3 - programa del ULP-RISC-V.
  *
  * Corre en el coprocesador de bajo consumo del ESP32-S3, sin FPU y sin
  * interrupciones, en un lazo sin fin. En cada ronda (250 us por defecto):
@@ -12,8 +12,7 @@
  *     CPU no confirma el aviso en limite_reinicio rondas mas (100 ms), reinicia
  *     el chip. Es el unico vigilante que sigue andando si los dos nucleos se
  *     bloquean.
- * Diseno: docs/striker_v3/04_memoria_ulp.md, seccion 4.8 (la bateria no se
- * mide en la Entrega 2: D18). La CPU usa estas variables con el prefijo ulp_
+ * La CPU usa estas variables con el prefijo ulp_
  * (encabezado ulp_main.h que genera ESP-IDF). Todas son de 32 bits.
  */
 #include <stdint.h>

@@ -6,27 +6,22 @@
  * perdida del latido con 1 ms de resolucion y no con los 20 ms del ciclo.
  *
  * Toda transicion la decide striker::next() (modos.h). Al entrar en un modo
- * armado arma los motores y al salir los desarma (parada en el acto). Desde
- * P4a, en Calibracion acepta ordenes de prueba de un motor por la consola
- * (comando "motor"), con limite de potencia y de duracion; T_ctrl las aplica
- * y T_supervisor vigila que terminen a tiempo. Teleop, Ruta y Autotune
- * todavia no mueven nada.
+ * armado arma los motores y al salir los desarma (parada en el acto).
  *
- * Desde P4b: los encoders son reales (el ULP los lee) y cuentan en la guarda
- * de sensores; con los motores armados, el ULP vigila el latido de T_ctrl y
- * T_supervisor atiende su aviso (parada y Falla). Cada 10 s calibra el reloj
- * del ULP. Tras cada orden de prueba escribe la velocidad media medida.
- *
- * Desde P4c: la IMU TM151 tambien es real. La guarda de sensores pide
- * encoders al dia e IMU al dia (muestra cruda de hace 50 ms o menos); en
- * Teleop, Ruta o Autotune, 500 ms sin datos de la IMU llevan a Falla
- * (sensores), con 1 ms de resolucion. 'simular imu muda' prueba esa falla.
- *
- * Desde P5a: guarda las ganancias del PID de cada rueda (las iniciales de
- * robot.cpp al arrancar; 'pid' las cambia) y las publica en mb_gains. En
- * Calibracion acepta escalones de velocidad de una rueda por la consola
- * ('escalon'), con los mismos limites que 'motor'; T_ctrl corre el PID y
- * registra la respuesta, y al terminar T_supervisor escribe sus metricas.
+ * Ademas:
+ *  - Guardas: latido de la PC, sensores al dia (encoders del ULP e IMU con
+ *    muestra de hace 50 ms o menos) y estimador sano para entrar en Ruta.
+ *  - Fallas: atiende el aviso del vigilante del ULP, las activaciones perdidas
+ *    de T_ctrl y la IMU sin datos durante 500 ms en Teleop, Ruta o Autotune;
+ *    en todas, parada y Falla.
+ *  - Calibracion: ordenes de prueba de un motor ('motor') y escalones de
+ *    velocidad de una rueda ('escalon'), con limite de potencia y de duracion;
+ *    al terminar escribe la velocidad medida o las metricas del escalon.
+ *  - Ganancias del PID de cada rueda (las iniciales de robot.cpp; 'pid' y el
+ *    autotuning las cambian): las publica en mb_gains y T_storage las guarda.
+ *  - Teleop, Ruta y Autotune: valida las ordenes de la consola o de la red,
+ *    se las pasa a T_nav o a T_ctrl y dirige la sesion de autotuning.
+ *  - Cada 10 s calibra el reloj del ULP.
  */
 #include <math.h>
 #include <stdarg.h>
@@ -59,21 +54,20 @@
 /* Si T_ctrl no termina una orden de prueba a los 50 ms de su plazo, la
  * detiene T_supervisor y pasa a Falla (respaldo: no deberia pasar nunca). */
 #define MARGEN_PRUEBA_US 50000
-#define CALIBRAR_ULP_US  10000000 /* reloj del ULP: cada 10 s (seccion 4.8.3) */
+#define CALIBRAR_ULP_US  10000000 /* reloj del ULP: cada 10 s */
 /* prueba_vigilancia: si el ULP no avisa en este tiempo, la prueba falla y
  * T_ctrl vuelve a latir (no deberia pasar nunca: el aviso llega a los 60 ms). */
 #define PLAZO_VIGILANCIA_US 500000
 /* Medida de una orden de prueba: T_ctrl la cierra 1 ms despues de terminarla;
  * si no esta en este plazo, no se escribe. */
 #define PLAZO_MEDIDA_US 200000
-/* Escalon de velocidad (P5a): consigna de 1 a 20 rad/s (las del autotuning
+/* Escalon de velocidad: consigna de 1 a 20 rad/s (las del autotuning
  * llegan a ~17-20; con el limite de potencia, las altas se quedan cortas) y
  * de 1 s al limite de duracion (las metricas usan el ultimo 20 %). */
 #define ESCALON_MIN_RAD_S 1.0f
 #define ESCALON_MAX_RAD_S 20.0f
 #define ESCALON_MIN_MS 1000
-/* IMU sin respuesta en un modo que mueve el robot: SensorFault (Entrega 1,
- * seccion 3.10). */
+/* IMU sin respuesta en un modo que mueve el robot: SensorFault. */
 #define IMU_FALLA_MS 500
 /* Para escribir en la consola que la IMU dejo de responder. */
 #define IMU_PERDIDA_MS 100
@@ -99,7 +93,7 @@ static uint32_t s_retraso_min_us;
 static uint32_t s_retraso_max_us;
 static uint32_t s_retraso_ultimo_us;
 
-/* Ordenes de prueba de motor (P4a). */
+/* Ordenes de prueba de motor. */
 static uint32_t s_seq_buzon_motor;  /* seq de la ultima orden puesta en mb_motor_test */
 static bool s_prueba_activa;        /* hay una orden con potencia que T_ctrl debe terminar */
 static uint32_t s_prueba_seq;
@@ -108,10 +102,10 @@ static int64_t s_prueba_fin_us;     /* plazo segun T_supervisor */
 static uint32_t s_fin_visto;        /* ultimo motores_fin() revisado */
 static uint32_t s_medida_seq;       /* orden cuya medida falta escribir (0 = ninguna) */
 static int64_t s_medida_hasta_us;
-static bool s_prueba_escalon;       /* la orden activa es un escalon de velocidad (P5a) */
-static bool s_prueba_autotune;      /* la orden activa es una pasada del autotuning (P5b) */
-static bool s_prueba_nav;           /* la orden activa es de Teleop o Ruta (P6b) */
-/* Teleop por la red (P6a): cada 'vel' de la PC vale VEL_RED_VIGENCIA_MS y
+static bool s_prueba_escalon;       /* la orden activa es un escalon de velocidad */
+static bool s_prueba_autotune;      /* la orden activa es una pasada del autotuning */
+static bool s_prueba_nav;           /* la orden activa es de Teleop o Ruta */
+/* Teleop por la red: cada 'vel' de la PC vale VEL_RED_VIGENCIA_MS y
  * corre el fin de la orden de motor a VEL_RED_ORDEN_MS desde ahora. */
 #define VEL_RED_VIGENCIA_MS 250
 #define VEL_RED_ORDEN_MS    1000
@@ -123,27 +117,27 @@ static uint32_t s_teleop_red_vel;   /* 'vel' recibidos en la sesion */
 static int64_t s_teleop_red_t0_us;
 static int64_t s_t_vel_red_us;      /* ultimo 'vel' de la red */
 static int64_t s_t_rechazo_vel_us;  /* para escribir a lo sumo un rechazo por segundo */
-static bool s_ruta_activa;          /* se espera el fin de una ruta de T_nav (P6b) */
+static bool s_ruta_activa;          /* se espera el fin de una ruta de T_nav */
 static uint16_t s_ruta_seq;         /* ruta_seq de T_nav al pedirla */
 static int64_t s_ruta_t0_us;
 static uint32_t s_escalon_seq;      /* escalon cuyas metricas faltan escribir (0 = ninguno) */
 static int64_t s_escalon_hasta_us;
 
-/* Ganancias del PID de cada rueda (P5a), en el orden R, L, B. */
+/* Ganancias del PID de cada rueda, en el orden R, L, B. */
 static float s_kp[3], s_ki[3], s_kd[3];
 static uint32_t s_ver_ganancias;
-static uint8_t s_fuente_ganancias;  /* 0 = iniciales, 1 = consola, 2 = autotuning (P5b), 3 = banco */
-/* Guardado en NVS (P5b): las ganancias se escriben en Idle, con los motores
+static uint8_t s_fuente_ganancias;  /* 0 = iniciales, 1 = consola, 2 = autotuning, 3 = banco */
+/* Guardado en NVS: las ganancias se escriben en Idle, con los motores
  * desarmados y 2 s despues del ultimo cambio; T_storage hace la escritura. */
 #define GUARDAR_TRAS_US 2000000
-/* Autotune sin limite pedido: 30 %, como en la guia 9 (D29). */
+/* Autotune sin limite pedido: 30 %. */
 #define AUTOTUNE_LIMITE_DEFECTO 30
 #define ESPERA_GUARDADO_US 10000000
 static int64_t s_cambio_ganancias_us;
 static uint32_t s_ver_pedida;
 static int64_t s_pedido_us;
 
-/* Sesion de autotuning (P5b, D38). La dirige T_supervisor: T_autotune habla
+/* Sesion de autotuning. La dirige T_supervisor: T_autotune habla
  * con el servidor y T_ctrl recorre la trayectoria. */
 static supervisor_autotune_t s_at;
 static int64_t s_at_pausa_hasta_us;
@@ -151,21 +145,21 @@ static portMUX_TYPE s_at_mux = portMUX_INITIALIZER_UNLOCKED;
 #define PAUSA_AUTOTUNE_US 500000 /* entre pasadas, como el banco */
 #define MAX_PASADAS_AUTOTUNE 4    /* el banco hace 2; si el servidor no converge, se corta */
 
-/* Rango seguro de las ganancias que llegan del servidor (README del banco,
- * 7.7: de ~0,25 a 4 veces las del banco). El servidor no las acota: solo les
- * quita el signo. Orden R, L, B. */
+/* Rango seguro de las ganancias que llegan del servidor: de unas 0,25 a 4
+ * veces las del banco de autotuning. El servidor no las acota: solo les quita
+ * el signo. Orden R, L, B. */
 static const float KP_MIN[3] = {0.6f, 0.6f, 0.7f}, KP_MAX[3] = {10.0f, 10.0f, 11.0f};
 static const float KI_MAX[3] = {0.01f, 0.013f, 0.009f};
 static const float KD_MAX[3] = {0.008f, 0.009f, 0.014f};
 
 static void fin_de_pasada(int64_t ahora, uint8_t motivo);
 
-/* Vigilante del ULP (P4b). */
+/* Vigilante del ULP. */
 static bool s_vig_prueba;           /* prueba_vigilancia en curso: no se confirma el aviso */
 static int64_t s_vig_prueba_t0_us;
 static int64_t s_proxima_cal_us;    /* proxima calibracion del reloj del ULP */
 
-/* IMU (P4c). */
+/* IMU. */
 static bool s_imu_respondia;        /* para escribir solo los cambios */
 static bool s_imu_alguna;           /* ya respondio alguna vez */
 
@@ -231,7 +225,7 @@ static bool latido_vigente(int64_t ahora)
 }
 
 /* Con robot, encoders e IMU son reales; sin robot (segunda placa) se simulan
- * con 'simular sensores', como en P3b. */
+ * con 'simular sensores'. */
 static bool sensores_listos(void)
 {
     if (encoders_hay()) {
@@ -263,7 +257,7 @@ static bool falla_resuelta(void)
     }
 }
 
-/* P6b: estimador sano en T_nav, con geometria y encoders, hace menos de 100 ms. */
+/* Estimador sano en T_nav, con geometria y encoders, hace menos de 100 ms. */
 static bool estimador_listo(int64_t ahora)
 {
     estado_nav_t ns;
@@ -276,7 +270,7 @@ static bool estimador_listo(int64_t ahora)
 static guardas_t guardas(int64_t ahora)
 {
     guardas_t g = {
-        .bateria_ok = true,              /* E2: no hay medicion de bateria (D18) */
+        .bateria_ok = true,              /* el robot no mide la bateria */
         .sensores_ok = sensores_listos(),
         .enlace_ok = latido_vigente(ahora),
         .estimador_listo = s_sim_estimador || estimador_listo(ahora),
@@ -340,7 +334,7 @@ static uint32_t escribir_orden_motor(const float pct[3], uint32_t duracion_ms)
     return o.seq;
 }
 
-/* Orden de velocidad de una rueda (P5a). La salida de su PID queda entre 0
+/* Orden de velocidad de una rueda. La salida de su PID queda entre 0
  * y +limite (o entre -limite y 0). Devuelve su seq. */
 static uint32_t escribir_orden_velocidad(int rueda, float consigna, uint32_t duracion_ms)
 {
@@ -581,7 +575,7 @@ static void simular(const comando_t *c, int64_t ahora)
     switch ((sim_t)c->arg) {
     case SIM_SENSORES_ON:
         s_sim_sensores = true;
-        sup_log(ahora, "simulacion: sensores listos (sin robot, como en P3b)");
+        sup_log(ahora, "simulacion: sensores listos (sin robot)");
         break;
     case SIM_SENSORES_OFF:
         s_sim_sensores = false;
@@ -671,7 +665,7 @@ static void probar_motor(const comando_t *c, int64_t ahora)
 }
 
 /* ---------------------------------------------------------------------- */
-/* Teleop y Ruta por consola (P6b)                                         */
+/* Teleop y Ruta por consola                                         */
 /* ---------------------------------------------------------------------- */
 
 #define VEL_MIN_MS 100
@@ -681,7 +675,7 @@ static void probar_motor(const comando_t *c, int64_t ahora)
 
 static uint32_t s_nav_ordenes;
 
-/* prolongar (P6a): no es una orden nueva; corre el fin de la activa. */
+/* prolongar: no es una orden nueva; corre el fin de la activa. */
 static uint32_t escribir_orden_nav(uint32_t duracion_ms, int limite, bool prolongar)
 {
     orden_motor_t o = {
@@ -743,7 +737,7 @@ static const char *motivo_nav(const comando_t *c, int lim)
     return NULL;
 }
 
-/* 'vel' de la PC (P6a). La primera abre una sesion de teleop con una orden de
+/* 'vel' de la PC. La primera abre una sesion de teleop con una orden de
  * motor de 1 s; cada una de las siguientes publica la velocidad (vale 250 ms)
  * y corre el fin de esa orden a 1 s desde ahora, sin reiniciar los PID. Si la
  * PC deja de mandar 'vel', el robot frena a los 250 ms y vuelve a Idle al
@@ -1121,7 +1115,7 @@ static void revisar_escalon(int64_t ahora)
             (double)r.kp, (double)r.ki, (double)r.kd, (unsigned long)r.n);
 }
 
-/* Velocidad media que midio T_ctrl durante la ultima orden de prueba (P4b),
+/* Velocidad media que midio T_ctrl durante la ultima orden de prueba,
  * en cuanto esta lista. */
 static void revisar_medida(int64_t ahora)
 {
@@ -1189,7 +1183,7 @@ static void revisar_prueba(int64_t ahora)
     }
 }
 
-/* prueba_vigilancia (P4b, solo consola): T_ctrl deja de latir y el aviso
+/* prueba_vigilancia (solo consola): T_ctrl deja de latir y el aviso
  * del ULP no se confirma, asi que el ULP detiene los motores por medio de
  * T_supervisor y luego reinicia el chip. Solo en Calibracion. */
 static void probar_vigilancia(const comando_t *c, int64_t ahora)
@@ -1261,7 +1255,7 @@ static void revisar_prueba_vigilancia(int64_t ahora)
 }
 
 /* ---------------------------------------------------------------------- */
-/* Sesion de autotuning (P5b, D38)                                         */
+/* Sesion de autotuning                                         */
 /* ---------------------------------------------------------------------- */
 
 static void ip_texto(uint32_t ip, char t[16])
@@ -1392,7 +1386,7 @@ static void pedir_autotune(const comando_t *c, int64_t ahora)
     s_at.sesion++;
     s_at.pasada = 1;
     s_at.ip = c->ip_servidor;
-    /* puerto: el que mando la PC (P6a) o el de menuconfig */
+    /* puerto: el que mando la PC o el de menuconfig */
     s_at.puerto = (c->duracion_ms != 0) ? (uint16_t)c->duracion_ms : (uint16_t)CONFIG_STRIKER_AUTOTUNE_PUERTO;
     s_at.escala = escala;
     s_at.limite = limite;
@@ -1597,7 +1591,7 @@ static void revisar_enlace(int64_t ahora)
     }
 }
 
-/* IMU (P4c): escribe cuando llega la primera muestra, cuando dejan de llegar
+/* IMU: escribe cuando llega la primera muestra, cuando dejan de llegar
  * y cuando vuelven; en un modo que mueve el robot, 500 ms sin datos llevan a
  * Falla (sensores). */
 static void revisar_imu(int64_t ahora)
@@ -1640,7 +1634,7 @@ static void revisar_imu(int64_t ahora)
     }
 }
 
-/* Parte periodica (cada 20 ms): por ahora, la linea del comando "conteo". */
+/* Parte periodica (cada 20 ms): la linea del comando "conteo". */
 static void trabajo_periodico(void)
 {
     static int64_t proximo = 0;
@@ -1709,7 +1703,7 @@ void tarea_supervisor(void *arg)
     } else {
         sup_log(ahora, "robot: %s; ERROR al configurar los ESC: %s", motores_robot_nombre(), motores_error());
     }
-    /* Ganancias del PID: las guardadas en NVS (P5b) si hay; si no, las
+    /* Ganancias del PID: las guardadas en NVS si hay; si no, las
      * iniciales de robot.cpp. Las del arranque no se vuelven a escribir. */
     uint8_t fuente_nvs = 0;
     const bool de_nvs = motores_hay_robot() && almacen_cargar_ganancias(s_kp, s_ki, s_kd, &fuente_nvs);
@@ -1729,7 +1723,7 @@ void tarea_supervisor(void *arg)
                 (double)s_kp[0], (double)s_kp[1], (double)s_kp[2], (double)s_ki[0], (double)s_ki[1],
                 (double)s_ki[2], (double)s_kd[0], (double)s_kd[1], (double)s_kd[2]);
     }
-    /* Encoders y vigilante del ULP (P4b). Si el ULP no arranca, el robot
+    /* Encoders y vigilante del ULP. Si el ULP no arranca, el robot
      * igual pasa a Idle, pero sin sensores (solo calibracion). */
     const ulp_enc_previo_t *pv = encoders_previo();
     if (pv->reinicio_por_vigilante) {
@@ -1761,7 +1755,7 @@ void tarea_supervisor(void *arg)
                 (unsigned long)encoders_tam_programa());
     }
     s_proxima_cal_us = esp_timer_get_time() + CALIBRAR_ULP_US;
-    /* IMU (P4c). T_imu ya lee la TM151 desde que arrancaron las tareas; si no
+    /* IMU. T_imu ya lee la TM151 desde que arrancaron las tareas; si no
      * llegan datos, el robot igual pasa a Idle, pero no a los modos que lo
      * mueven (guarda de sensores). */
     if (!imu_hay()) {

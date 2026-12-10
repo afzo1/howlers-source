@@ -20,7 +20,7 @@
 extern "C" {
 #endif
 
-#define PERIODO_SUP_MS     20     /* ciclo de T_supervisor (Entrega 1) */
+#define PERIODO_SUP_MS     20     /* ciclo de T_supervisor */
 #define LATIDO_ESPERADO_MS 100    /* la PC envia un latido cada 100 ms */
 #define PLAZO_ENLACE_US    300000 /* sin latido durante 300 ms -> LinkTimeout */
 
@@ -46,16 +46,17 @@ typedef struct {
     uint32_t transiciones;
 } sup_estado_t;
 
-/* ParamStore en RAM (P3b): lo protege el mutex mx_params. Sin NVS todavia. */
+/* ParamStore en RAM: lo protege el mutex mx_params. T_storage guarda las
+ * ganancias en la NVS (almacen.h). */
 typedef struct {
-    bool sim_sensores;  /* sensores simulados; con robot, solo la IMU (se quita en P4c) */
-    bool sim_estimador; /* solo P3b: estimador simulado (se quita en P6b) */
+    bool sim_sensores;  /* sensores simulados (segunda placa, sin robot) */
+    bool sim_estimador; /* estimador dado por sano (pruebas sin robot) */
     uint16_t latido_ms;
     uint16_t plazo_enlace_ms;
     uint16_t periodo_sup_ms;
-    float kp[3], ki[3], kd[3];  /* P5a: ganancias del PID de cada rueda (R, L, B) */
+    float kp[3], ki[3], kd[3];  /* ganancias del PID de cada rueda (R, L, B) */
     uint32_t version_ganancias;
-    uint8_t fuente_ganancias;   /* 0 = iniciales, 1 = consola, 2 = autotuning (P5b), 3 = banco */
+    uint8_t fuente_ganancias;   /* 0 = iniciales, 1 = consola, 2 = autotuning, 3 = banco */
 } parametros_t;
 
 /* Cuerpo de T_supervisor; arg = su tarea_info_t (para medir sus tiempos). */
@@ -79,7 +80,7 @@ void supervisor_avisar_ulp_isr(void);
 void supervisor_estado(sup_estado_t *e);
 bool supervisor_params(parametros_t *p);
 
-/* Sesion de autotuning (P5b). */
+/* Sesion de autotuning. */
 typedef enum {
     AT_FASE_LIBRE = 0,
     AT_FASE_CONECTANDO,
@@ -97,7 +98,7 @@ typedef struct {
     uint32_t ip;    /* del servidor, en el orden de la red */
     uint16_t puerto;
     float escala;
-    int limite;     /* potencia maxima de la sesion, % (P5b, segunda parte) */
+    int limite;     /* potencia maxima de la sesion, % (segunda parte) */
     bool hay_resultado; /* ultima respuesta del servidor */
     bool aceptadas;
     uint8_t iteracion;

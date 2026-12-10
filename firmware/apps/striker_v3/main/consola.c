@@ -1,11 +1,11 @@
 /*
  * Striker v3 - consola de depuracion por UART0 (conector COM).
  *
- * Medicion (P3a): estado, stats, stats reset, hist, pin_medida, carga_ctrl,
- * conteo, perdidas. Modos y red (P3b): modo, rearmar, simular, red, params,
- * colas, prueba_perdidas. Motores (P4a): esc, motor, parar, medir_pulso.
- * Encoders y ULP (P4b): encoders, ulp, prueba_vigilancia. IMU (P4c): imu.
- * PID de rueda (P5a): escalon, pid, volcar. Solo "motor" y "escalon" mueven
+ * Medicion: estado, stats, stats reset, hist, pin_medida, carga_ctrl,
+ * conteo, perdidas. Modos y red: modo, rearmar, simular, red, params,
+ * colas, prueba_perdidas. Motores: esc, motor, parar, medir_pulso.
+ * Encoders y ULP: encoders, ulp, prueba_vigilancia. IMU: imu.
+ * PID de rueda: escalon, pid, volcar. Solo "motor" y "escalon" mueven
  * un motor, y solo en modo calibracion, con el robot elegido en menuconfig y
  * con limite de potencia y de tiempo (lo revisa T_supervisor). La consola
  * corre en el Core 0.
@@ -90,7 +90,7 @@ static void anotar_comando(int argc, char **argv)
 }
 
 /* Una tecla en la consola (para terminar antes un comando que dura varios
- * segundos). Igual que striker_hw_test: la UART ya tiene su driver. */
+ * segundos). Lee la UART sin esperar: ya tiene su driver instalado. */
 static bool consola_tecla_pulsada(void)
 {
     uint8_t c;
@@ -199,8 +199,8 @@ static void imprimir_medidor(const medidor_t *m)
 /* Carga de CPU por tarea. No se usa uxTaskGetSystemState: esa funcion recorre
  * la pila de todas las tareas con el candado del kernel tomado (cerca de 1 ms
  * con unas 18 tareas), y mientras tanto la ISR del gptimer, en el Core 1, no
- * puede despertar a T_ctrl: se perdia una activacion (registro de P3b del
- * 2026-11-28). vTaskGetInfo sin medir la pila toma el candado unos pocos us. */
+ * puede despertar a T_ctrl: se perdia una activacion. vTaskGetInfo sin medir
+ * la pila toma el candado unos pocos us. */
 static uint64_t contador_de(TaskHandle_t h)
 {
     TaskStatus_t st;
@@ -305,7 +305,7 @@ static int cmd_estado(int argc, char **argv)
     sup_estado_t e;
     supervisor_estado(&e);
     int pin = med_pin_actual();
-    printf("Striker v3 (P5b: autotuning)\n");
+    printf("Striker v3 (autotuning)\n");
     imprimir_robot_corto();
     if (!encoders_hay()) {
         printf("  encoders: sin robot (el ULP no arranca)\n");
@@ -666,7 +666,7 @@ static const char *texto_fase(uint8_t f)
     return f < 5 ? FASE[f] : "?";
 }
 
-/* autotune (P5b): sesion con el servidor de autotuning, o su estado. */
+/* autotune: sesion con el servidor de autotuning, o su estado. */
 static int cmd_autotune(int argc, char **argv)
 {
     anotar_comando(argc, argv);
@@ -678,7 +678,7 @@ static int cmd_autotune(int argc, char **argv)
         motores_autotune_t m;
         motores_autotune(&m);
         const int techo = motores_limite_autotune_pct();
-        printf("Autotuning (P5b): trayectoria del banco de %.1f s; potencia de -%d a +%d %% por defecto, hasta %d %% "
+        printf("Autotuning: trayectoria del banco de %.1f s; potencia de -%d a +%d %% por defecto, hasta %d %% "
                "(techo de menuconfig); servidor en el puerto %d.\n",
                (double)motores_duracion_autotune_ms() / 1000.0, techo < 30 ? techo : 30, techo < 30 ? techo : 30,
                techo, CONFIG_STRIKER_AUTOTUNE_PUERTO);
@@ -765,7 +765,7 @@ static int cmd_params(int argc, char **argv)
     printf("  IP de la PC: %s; puerto de ordenes %d (placa), de telemetria %d (PC)\n",
            CONFIG_STRIKER_PC_IP[0] ? CONFIG_STRIKER_PC_IP : "cualquiera", CONFIG_STRIKER_PUERTO_COMANDOS,
            CONFIG_STRIKER_PUERTO_TELEMETRIA);
-    printf("  simulacion (solo P3b): sensores %s, estimador %s\n", p.sim_sensores ? "on" : "off",
+    printf("  simulacion (sin robot): sensores %s, estimador %s\n", p.sim_sensores ? "on" : "off",
            p.sim_estimador ? "on" : "off");
     printf("  robot: %s (menuconfig); ordenes de prueba de motor: hasta %d %% y %d ms\n", motores_robot_nombre(),
            motores_limite_pct(), motores_limite_ms());
@@ -863,7 +863,7 @@ static int cmd_prueba_perdidas(int argc, char **argv)
 }
 
 /* ---------------------------------------------------------------------- */
-/* Motores (P4a)                                                           */
+/* Motores                                                           */
 /* ---------------------------------------------------------------------- */
 
 static int cmd_esc(int argc, char **argv)
@@ -1009,7 +1009,7 @@ static int cmd_escalon(int argc, char **argv)
 }
 
 /* ---------------------------------------------------------------------- */
-/* Navegacion (P6b)                                                        */
+/* Navegacion                                                        */
 /* ---------------------------------------------------------------------- */
 
 static bool enviar_o_avisar(const comando_t *c)
@@ -1203,7 +1203,7 @@ static int cmd_nav(int argc, char **argv)
     return 0;
 }
 
-/* P7 (7.5, consigna vencida): T_nav deja de mandar consignas de rueda; T_ctrl
+/* Prueba de la consigna vencida: T_nav deja de mandar consignas de rueda; T_ctrl
  * debe ponerlas en cero a los 30 ms de la ultima y, tras 200 ms sin ninguna,
  * terminar la orden. Solo en Teleop o Ruta, con el robot en el soporte. */
 static int cmd_prueba_consigna(int argc, char **argv)
@@ -1409,7 +1409,7 @@ static int cmd_medir_pulso(int argc, char **argv)
 }
 
 /* ---------------------------------------------------------------------- */
-/* Encoders y ULP (P4b)                                                    */
+/* Encoders y ULP                                                    */
 /* ---------------------------------------------------------------------- */
 
 static bool encoders_disponibles(void)
@@ -1480,7 +1480,7 @@ static int cmd_encoders(int argc, char **argv)
                i + 1, (unsigned)mn[i], (unsigned)mx[i], (unsigned)(mx[i] - mn[i]), (double)vmin[i], (double)vmax[i],
                rms, pico, (unsigned long)e.rechazadas[i]);
     }
-    printf("Con las ruedas quietas, el plan pide velocidad < 0,4 rad/s (2 %% de la maxima).\n");
+    printf("Con las ruedas quietas, el criterio es velocidad < 0,4 rad/s (2 %% de la maxima).\n");
     return 0;
 }
 
@@ -1505,7 +1505,7 @@ static int cmd_ulp(int argc, char **argv)
     anotar_comando(argc, argv);
     int s = 1;
     if (argc >= 2 && (!leer_entero(argv[1], &s) || s < 1 || s > 60)) {
-        printf("Uso: ulp [segundos 1..60]   (por defecto 1; el plan cuenta 10)\n");
+        printf("Uso: ulp [segundos 1..60]   (por defecto 1)\n");
         return 1;
     }
     if (!encoders_disponibles()) {
@@ -1571,7 +1571,7 @@ static int cmd_prueba_vigilancia(int argc, char **argv)
 }
 
 /* ---------------------------------------------------------------------- */
-/* IMU (P4c)                                                               */
+/* IMU                                                               */
 /* ---------------------------------------------------------------------- */
 
 /* Contadores de la IMU (desde el arranque, o la diferencia entre dos copias). */
@@ -1720,15 +1720,15 @@ static int cmd_imu(int argc, char **argv)
     }
     printf("Durante la lectura:\n");
     imprimir_imu_contadores(&e0, &e);
-    printf("En reposo, el plan pide que el rumbo varie menos de 0,5 grados en 10 s. Al girar el robot 90 grados,\n");
+    printf("En reposo, el criterio es que el rumbo varie menos de 0,5 grados en 10 s. Al girar el robot 90 grados,\n");
     printf("el cambio debe dar 90 +- 3 grados; su signo dice hacia donde crece el rumbo.\n");
     return 0;
 }
 
 /* La consola se prepara en dos partes. consola_preparar() instala el driver de
  * la UART0 y registra los comandos antes de crear las tareas: si se instala
- * mientras otra tarea imprime, se pierde parte del texto (guia 10: la linea
- * "PID: ganancias ..." del arranque salia cortada). consola_iniciar() arranca
+ * mientras otra tarea imprime, se pierde parte del texto (la linea "PID:
+ * ganancias ..." del arranque salia cortada). consola_iniciar() arranca
  * la tarea de la consola al final. */
 static esp_console_repl_t *s_repl = NULL;
 
@@ -1756,7 +1756,7 @@ void consola_preparar(void)
         {.command = "red", .help = "WiFi, latidos, perdidas del enlace y telemetria. 'red reset' reinicia", .func = cmd_red},
         {.command = "params", .help = "Parametros: plazos, red (sin mostrar la clave) y simulaciones", .func = cmd_params},
         {.command = "colas", .help = "Primitivas de FreeRTOS entre tareas y su ocupacion", .func = cmd_colas},
-        {.command = "prueba_perdidas", .help = "Solo P3b: T_ctrl pierde n activaciones una vez: prueba_perdidas <1..5>", .func = cmd_prueba_perdidas},
+        {.command = "prueba_perdidas", .help = "T_ctrl pierde n activaciones una vez (con 3 o mas y motores armados, falla): prueba_perdidas <1..5>", .func = cmd_prueba_perdidas},
         {.command = "esc", .help = "Robot, pines y pulsos de cada ESC, y la orden de prueba activa", .func = cmd_esc},
         {.command = "motor", .help = "Prueba de un motor, solo en calibracion: motor <1|2|3> <porcentaje> [ms] [rev]", .func = cmd_motor},
         {.command = "parar", .help = "De cualquier modo armado a idle: motores desarmados y en parada", .func = cmd_parar},
@@ -1770,16 +1770,16 @@ void consola_preparar(void)
          .help = "Ganancias del PID de cada rueda: pid | pid <1|2|3> <Kp> <Ki> <Kd> | pid inicial | pid banco",
          .func = cmd_pid},
         {.command = "volcar", .help = "Respuesta del ultimo escalon en CSV: volcar [paso_ms]", .func = cmd_volcar},
-        {.command = "vel", .help = "Teleop por un tiempo (P6b): vel <vx m/s> <vy m/s> <w rad/s> [ms] [limite %]", .func = cmd_vel},
-        {.command = "ruta", .help = "Ruta desde idle (P6b): ruta recta|circulo|ocho|cuadrado ... (sin nada, la ayuda)", .func = cmd_ruta},
+        {.command = "vel", .help = "Teleop por un tiempo: vel <vx m/s> <vy m/s> <w rad/s> [ms] [limite %]", .func = cmd_vel},
+        {.command = "ruta", .help = "Ruta desde idle: ruta recta|circulo|ocho|cuadrado ... (sin nada, la ayuda)", .func = cmd_ruta},
         {.command = "nav",
-         .help = "Estimador y ultima ruta (P6b): nav [cero]; compensacion del patinaje (P7): nav patinaje [<kx> <ky>]",
+         .help = "Estimador y ultima ruta: nav [cero]; compensacion del patinaje: nav patinaje [<kx> <ky>]",
          .func = cmd_nav},
-        {.command = "volcar_ruta", .help = "Registro de la ultima ruta en CSV, a 50 Hz (P6b)", .func = cmd_volcar_ruta},
+        {.command = "volcar_ruta", .help = "Registro de la ultima ruta en CSV, a 50 Hz", .func = cmd_volcar_ruta},
         {.command = "prueba_consigna",
-         .help = "Solo P7, en el soporte: T_nav deja de mandar consignas en teleop o ruta: prueba_consigna [ms]",
+         .help = "En el soporte: T_nav deja de mandar consignas en teleop o ruta: prueba_consigna [ms]",
          .func = cmd_prueba_consigna},
-        {.command = "geometria", .help = "Radio de rueda y de la base (P6b): geometria [<r_cm> <L_cm>]", .func = cmd_geometria},
+        {.command = "geometria", .help = "Radio de rueda y de la base: geometria [<r_cm> <L_cm>]", .func = cmd_geometria},
         {.command = "autotune",
          .help = "Autotuning con el servidor de la PC: autotune [datos] <IP de la PC> [escala] [limite]; sin nada, el estado",
          .func = cmd_autotune},

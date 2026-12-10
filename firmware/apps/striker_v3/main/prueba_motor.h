@@ -1,5 +1,5 @@
 /*
- * Striker v3 - ordenes de prueba de motor del modo Calibracion (P4a).
+ * Striker v3 - ordenes de prueba de motor del modo Calibracion.
  *
  * La logica que decide si una orden se aplica y cuando termina, separada del
  * hardware y de FreeRTOS para probarla en la PC (test/test_prueba_motor.c).
@@ -11,11 +11,11 @@
  *  - Dura exactamente duracion_ms activaciones de T_ctrl desde que la ve (las
  *    perdidas tambien cuentan como tiempo).
  *  - Termina antes si se desarma, si llega otra orden o si T_ctrl la corta
- *    (activaciones perdidas, o en P5a una rueda que no sigue la consigna).
+ *    (activaciones perdidas, o una rueda que no sigue la consigna).
  *    Una orden terminada no se retoma nunca, aunque se vuelva a armar con la
  *    misma orden en el buzon.
  *
- * Las ordenes de velocidad (P5a) siguen las mismas reglas; aqui solo se
+ * Las ordenes de velocidad siguen las mismas reglas; aqui solo se
  * deciden su inicio y su fin: el PID lo corre T_ctrl (motores.cpp).
  */
 #pragma once
@@ -36,8 +36,8 @@ typedef enum {
     PM_FIN_REEMPLAZADA, /* llego otra orden */
     PM_FIN_DESCARTADA,  /* llego con los motores desarmados: no se aplico */
     PM_FIN_CORTADA,     /* T_ctrl paro los motores (activaciones perdidas o ULP perdido) */
-    PM_FIN_ATASCO,      /* P5a: la rueda no siguio la consigna con la salida al limite */
-    PM_FIN_SIN_CONSIGNA, /* P6b: T_nav dejo de enviar consignas de rueda */
+    PM_FIN_ATASCO,      /* la rueda no siguio la consigna con la salida al limite */
+    PM_FIN_SIN_CONSIGNA, /* T_nav dejo de enviar consignas de rueda */
     PM_FIN_N
 } pm_fin_t;
 
@@ -55,7 +55,7 @@ typedef struct {
     uint32_t fin_seq;    /* ultima orden que termino o se descarto */
     uint8_t fin_motivo;  /* pm_fin_t */
     uint32_t aplicadas;
-    uint32_t prolongadas; /* ORDEN_NAV alargadas por la teleop de la red (P6a) */
+    uint32_t prolongadas; /* ORDEN_NAV alargadas por la teleop de la red */
     uint32_t terminadas[PM_FIN_N]; /* por motivo */
 } prueba_motor_t;
 

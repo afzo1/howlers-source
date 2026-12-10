@@ -1,8 +1,8 @@
-// Striker v3 - PID de rueda pid_ext (P5a).
+// Striker v3 - PID de rueda pid_ext.
 //
-// Es la forma discreta de pid_ext del banco de autotuning
-// (components/control/pid_lib/autotuning_rnn/pid_ext.c, pid_calc_discrete),
-// la ecuación con la que se entrenó la red que da las ganancias (plan 5.1):
+// Es la forma discreta de pid_ext del banco de autotuning (pid_calc_discrete;
+// copia en test/referencia/pid_ext.c), la ecuación con la que se entrenó la red
+// que da las ganancias:
 //
 //   u(n) = [b0·e(n) + b1·e(n-1) + b2·e(n-2) - a1·u(n-1) - a2·u(n-2)] / a0
 //   b0 = Kp(1 + βTs) + Ki·Ts(1 + βTs) + Kd·β    a0 = 1 + βTs

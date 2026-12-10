@@ -6,7 +6,7 @@ menu "Striker v3: red WiFi"
         help
             Red de 2,4 GHz para las pruebas: un router o el hotspot de un celular.
             Vacio = sin WiFi. Se guarda en el archivo sdkconfig de esta app, que
-            git ignora: no lo suba al repositorio ni lo copie en los informes.
+            git ignora: no lo suba al repositorio ni lo comparta.
 
     config STRIKER_WIFI_CLAVE
         string "Clave de la red WiFi"
@@ -45,8 +45,9 @@ menu "Striker v3: robot y motores"
             Robot en el que va a correr el firmware. Con "ninguno" no se
             configura ningun pin de motor (la opcion segura para la segunda
             placa o si no sabe que robot es). Con un robot, al arrancar los
-            ESC reciben solo pulsos de parada; un motor solo se mueve con el
-            comando "motor", en modo calibracion y con los limites de abajo.
+            ESC reciben solo pulsos de parada; los motores solo se mueven con
+            una orden explicita (consola o estacion web), siempre con limite
+            de potencia y de tiempo.
 
         config STRIKER_ROBOT_NINGUNO
             bool "Ninguno: no configura ningun pin de motor"
@@ -63,9 +64,9 @@ menu "Striker v3: robot y motores"
         help
             Limite de potencia del comando "motor" y de toda orden a los ESC
             (RobotConfig::limits.max_duty_pct). 30 % es el limite de las
-            pruebas del robot (striker_hw_test). Al 30 % los motores no llegan
-            a la velocidad que pide el autotuning: subir el limite es una
-            decision del equipo, que se toma con el robot medido.
+            pruebas con el robot en el soporte. Al 30 % los motores no llegan
+            a la velocidad que pide el autotuning, que tiene su propio limite
+            (STRIKER_AUTOTUNE_MAX_PCT).
 
     config STRIKER_MOTOR_MAX_MS
         int "Duracion maxima de una orden de prueba (ms)"
@@ -81,19 +82,19 @@ menu "Striker v3: robot y motores"
         range 10 80
         help
             Techo de la potencia de cada rueda durante la trayectoria de
-            excitacion del autotuning (P5b), en los dos sentidos. Cada sesion
+            excitacion del autotuning, en los dos sentidos. Cada sesion
             pide su limite con "autotune ... [escala] [limite]" (30 % si no lo
             pide), y nunca pasa de este valor. Con 30 % las ruedas no llegan a
-            las consignas de la trayectoria completa (17 a 20 rad/s): se sube
-            solo con la guia que lo indique (decision D29; la guia 10 lo pone
-            en 75 %). Las pruebas de motor y los escalones siguen limitados por
-            STRIKER_MOTOR_MAX_PCT.
+            las consignas de la trayectoria completa (17 a 20 rad/s); en el
+            piso se uso 75 %. Las pruebas de motor y los escalones siguen
+            limitados por STRIKER_MOTOR_MAX_PCT.
 
     config STRIKER_AUTOTUNE_PUERTO
         int "Puerto del servidor de autotuning"
         default 8888
         range 1 65535
         help
-            Puerto TCP de python_server.py y data_logger_server.py en la PC.
+            Puerto TCP del servidor de autotuning en la PC: python_server.py,
+            o data_logger_server.py con 'autotune datos'.
 
 endmenu

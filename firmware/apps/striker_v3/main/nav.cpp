@@ -1,5 +1,5 @@
 /*
- * Striker v3 - navegacion (P6b). Ver nav.h.
+ * Striker v3 - navegacion. Ver nav.h.
  *
  * Todo el estado es de T_nav (Core 1, prioridad 20), salvo:
  * - la ruta preparada (mb_ruta) y s_prep, de T_supervisor;
@@ -37,7 +37,7 @@ namespace {
 
 using namespace striker;
 
-constexpr float kAnticipoS = 0.15f;       // prealimentacion adelantada (D42)
+constexpr float kAnticipoS = 0.15f;       // prealimentacion adelantada
 constexpr float kAbortaPosM = 0.30f;
 constexpr float kAbortaThRad = 0.5236f;   // 30 grados
 constexpr std::int64_t kAbortaUs = 500000;
@@ -63,12 +63,12 @@ RouteTrajectory s_prep;  // solo T_supervisor: valida las rutas pedidas
 Registro* s_reg = nullptr;
 std::uint32_t s_reg_n = 0;
 
-// Giro por patinaje que se resta de la orden (rad/m; robot.cpp, D49): lo lee
+// Giro por patinaje que se resta de la orden (rad/m; robot.cpp): lo lee
 // T_nav en cada ciclo y lo cambia la consola ('nav patinaje').
 std::atomic<float> s_patin_x{0.0f};
 std::atomic<float> s_patin_y{0.0f};
 
-// Prueba de la consigna vencida (P7, 7.5): la consola pide los ms y T_nav deja
+// Prueba de la consigna vencida (7.5): la consola pide los ms y T_nav deja
 // de mandar consignas hasta s_congelar_hasta.
 std::atomic<std::uint32_t> s_congelar_ms{0};
 std::int64_t s_congelar_hasta = 0;
@@ -293,7 +293,7 @@ extern "C" void nav_ciclo(int64_t liberacion_us)
     in.imu_valid = imu_ok;
     in.imu = imu;
     // Giro de las ruedas frente al de la IMU: de signo contrario y los dos
-    // claros es un signo mal puesto en la cinematica (drive_sign; guia 12).
+    // claros es un signo mal puesto en la cinematica (drive_sign).
     const bool reves = moviendo && in.odometry_valid && imu_ok && std::fabs(in.odometry.wz_rad_s) > 0.5f &&
                        std::fabs(imu.yaw_rate_rad_s) > 0.5f &&
                        ((in.odometry.wz_rad_s > 0.0f) != (imu.yaw_rate_rad_s > 0.0f));
@@ -394,8 +394,8 @@ extern "C" void nav_ciclo(int64_t liberacion_us)
         s_congelar_hasta = ahora + static_cast<std::int64_t>(congelar) * 1000;
     }
     if (consignas) {
-        // El giro que el robot hara solo al trasladarse, restado de antemano
-        // (guia 13); lo que quede lo corrige la parte integral del rumbo.
+        // El giro que el robot hara solo al trasladarse, restado de antemano;
+        // lo que quede lo corrige la parte integral del rumbo.
         cmd = compensateSlipYaw(cmd, s_patin_x.load(std::memory_order_relaxed),
                                 s_patin_y.load(std::memory_order_relaxed));
         WheelSpeeds ws;

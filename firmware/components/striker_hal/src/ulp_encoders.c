@@ -1,6 +1,6 @@
 /*
- * striker_hal - encoders leidos por el ULP-RISC-V y vigilante del lazo (P4b).
- * Ver striker_hal/ulp_encoders.h y docs/striker_v3/04_memoria_ulp.md, 4.8.
+ * striker_hal - encoders leidos por el ULP-RISC-V y vigilante del lazo.
+ * Ver striker_hal/ulp_encoders.h.
  *
  * Lo que usa T_ctrl (ulp_enc_leer, ulp_enc_mv, ulp_enc_us, ulp_enc_latido)
  * esta en IRAM y solo toca la memoria RTC lenta y datos en DRAM.
@@ -311,7 +311,7 @@ bool ulp_enc_calibrar(void)
         if (mhz > 8.0f && mhz < 40.0f) { /* fuera de esto, el ULP se detuvo o algo raro: no tocar */
             if (!s_calibrado) {
                 /* Primera vez: si las 3 conversiones no caben con holgura en la
-                 * ronda, alargarla (seccion 4.8.3). */
+                 * ronda, alargarla. */
                 float conv_us = (float)ULP(conv_max) / mhz;
                 if (conv_us > 0.8f * (float)s_cfg.ronda_us && s_cfg.ronda_us < RONDA_LARGA_US) {
                     s_cfg.ronda_us = RONDA_LARGA_US;

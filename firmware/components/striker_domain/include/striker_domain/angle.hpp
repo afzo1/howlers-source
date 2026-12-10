@@ -1,4 +1,4 @@
-// Ángulos en float para la navegación (P6b): constantes y normalización.
+// Ángulos en float para la navegación: constantes y normalización.
 #pragma once
 
 #include <cmath>

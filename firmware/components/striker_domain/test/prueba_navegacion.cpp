@@ -1,4 +1,4 @@
-// Prueba en la PC de la navegación (P6b): cinemática (contra mov_calculation.c
+// Prueba en la PC de la navegación: cinemática (contra mov_calculation.c
 // del banco), EKF, rutas y seguidor, y una simulación en lazo cerrado de las tres
 // rutas de la demostración con ruedas lentas y una geometría con errores.
 #include <cmath>
@@ -294,7 +294,7 @@ void pruebaRutas()
     TrajectoryPoint p;
     REVISAR(tr.reference(0.0f, p) == Status::NotReady, "sin ruta: NotReady");
 
-    REVISAR(tr.load(recta(1.5f, 0.0f, 0.3f), Pose2D{}) == Status::Ok, "recta del plan");
+    REVISAR(tr.load(recta(1.5f, 0.0f, 0.3f), Pose2D{}) == Status::Ok, "recta de la demostración");
     REVISAR(std::fabs(tr.duration_s() - 5.6f) < 1e-4f, "recta: 1,5/0,3 + 0,3/0,5 = 5,6 s (dio %.4f)",
             static_cast<double>(tr.duration_s()));
     tr.reference(100.0f, p);
@@ -312,7 +312,7 @@ void pruebaRutas()
                 std::fabs(p.pose.theta_rad - f(kPi / 2)) < 1e-6f,
             "recta: al frente del robot, en el marco del campo");
 
-    REVISAR(tr.load(circulo(0.5f, false, 1, 0.3f), Pose2D{}) == Status::Ok, "círculo del plan");
+    REVISAR(tr.load(circulo(0.5f, false, 1, 0.3f), Pose2D{}) == Status::Ok, "círculo de la demostración");
     REVISAR(std::fabs(tr.duration_s() - f(kPi / 0.3 + 0.6)) < 1e-3f, "círculo: 11,07 s (dio %.3f)",
             static_cast<double>(tr.duration_s()));
     double peor_r = 0.0;
@@ -328,7 +328,7 @@ void pruebaRutas()
     tr.reference(3.0f, p);
     REVISAR(p.pose.y_m < 0.0f, "círculo horario: va por la derecha");
 
-    REVISAR(tr.load(ocho(0.4f, 1, 0.25f), Pose2D{}) == Status::Ok, "ocho del plan");
+    REVISAR(tr.load(ocho(0.4f, 1, 0.25f), Pose2D{}) == Status::Ok, "ocho de la demostración");
     const float T = tr.duration_s();
     REVISAR(std::fabs(T - f(4 * kPi * 0.4 / 0.25 + 0.5)) < 1e-3f, "ocho: 20,6 s (dio %.3f)",
             static_cast<double>(T));
@@ -371,13 +371,13 @@ void pruebaRutas()
 // planta a 1 kHz cuyas ruedas siguen la consigna con un retardo, una constante de
 // tiempo y un máximo de 12 rad/s, y cuya geometría real tiene r un 2 % más grande
 // y L un 5 % más chico que la del firmware. Caso base: 30 ms y 100 ms; el modelo
-// de las ruedas (D36) da hasta ~100 ms de arranque, y 260 ms en reversa.
+// de las ruedas da hasta ~100 ms de arranque, y 260 ms en reversa.
 struct Metricas {
     double rms_ex, rms_ey, rms_eth, max_pos;  // estimado frente a la referencia
     double rms_real, max_real;                // real frente a la referencia
 };
 
-// Giro propio por patinaje (guía 13): el robot real gira real_x·vx + real_y·vy
+// Giro propio por patinaje: el robot real gira real_x·vx + real_y·vy
 // rad/s de más al trasladarse, sin que lo vean las ruedas; el seguidor resta
 // comp_x·vx + comp_y·vy de su orden (compensateSlipYaw). Con golpe, además, las
 // juntas de las baldosas lo tuercen: ±golpe rad/s durante 150 ms cada 0,3 a
@@ -526,14 +526,14 @@ void pruebaLazoCerrado()
                     100 * sin_ant.max_pos, 100 * lenta.max_pos, 100 * reversa.max_pos);
         if (c.obligatoria) {
             REVISAR(m.rms_ex < 0.03 && m.rms_ey < 0.03 && m.rms_eth < 3 * kPi / 180 && m.max_pos < 0.08,
-                    "%s: cumple los valores objetivo del plan (6.6)", c.nombre);
+                    "%s: cumple los valores objetivo", c.nombre);
             REVISAR(lenta.max_pos < 0.08, "%s: con ruedas de 100 + 150 ms también", c.nombre);
             REVISAR(m.max_pos < sin_ant.max_pos, "%s: el anticipo reduce el error", c.nombre);
         }
         REVISAR(m.max_real < 0.15 && reversa.max_real < 0.15, "%s: real dentro de 15 cm de la referencia",
                 c.nombre);
     }
-    // Rueda B que empuja un 20 % menos (patina o llega a su límite; guía 12): la
+    // Rueda B que empuja un 20 % menos (patina o llega a su límite): la
     // integral del rumbo quita el error que deja la parte proporcional.
     for (const Caso& c : casos) {
         if (c.spec.type == RouteType::Line) {
@@ -548,7 +548,7 @@ void pruebaLazoCerrado()
     }
 }
 
-// Giro propio por patinaje medido en la guía 13 (0,87·vx + 2,36·vy rad/s), con
+// Giro propio por patinaje medido en el robot (0,87·vx + 2,36·vy rad/s), con
 // ruedas de 100 + 150 ms y las ganancias del robot (k_theta 2, ki_theta 4): la
 // prealimentación (compensateSlipYaw) contra la parte integral sola, con el
 // modelo exacto y con un 30 % de error en los dos sentidos.
@@ -589,7 +589,7 @@ void pruebaPatinaje()
         REVISAR(corta.rms_eth < libre.rms_eth && larga.rms_eth < libre.rms_eth,
                 "%s: con el modelo un 30 %% corto o largo, también lo baja", c.nombre);
         REVISAR(con.rms_ex < 0.03 && con.rms_ey < 0.03 && con.max_pos < 0.08,
-                "%s: compensado, la posición cumple los valores objetivo del plan (6.6)", c.nombre);
+                "%s: compensado, la posición cumple los valores objetivo", c.nombre);
     }
     // Con las juntas del piso (lo que el modelo no explica), lo que se puede
     // esperar en el robot: cinco semillas por caso, el promedio del RMS. En la

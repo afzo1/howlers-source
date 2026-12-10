@@ -3,7 +3,7 @@
  *
  *   T_net (prioridad 15): arranca el WiFi en modo estacion, sin ahorro de
  *     energia, y escucha UDP en el puerto 12345. Valida cada datagrama y pasa
- *     latidos y ordenes (P6a: tambien vel, ruta y autotune) a T_supervisor por
+ *     latidos y ordenes (tambien vel, ruta y autotune) a T_supervisor por
  *     la cola q_cmd. No decide nada.
  *   T_telemetry (prioridad 12): recibe las tramas de T_nav por el message
  *     buffer mbuf_telemetry y las envia a la PC (puerto 12346), a 50 Hz.
@@ -45,7 +45,7 @@ static uint32_t s_avisos; /* lo que T_net debe imprimir (el manejador de eventos
 static int s_sock = -1;   /* puerto de ordenes: lo lee T_net; T_supervisor responde por el */
 static int s_sock_tel = -1;
 
-/* Ruta por puntos (P6a): la escribe T_net y la lee T_supervisor, con s_mux. */
+/* Ruta por puntos: la escribe T_net y la lee T_supervisor, con s_mux. */
 static float s_puntos[PROTO_MAX_PUNTOS][4];
 static int s_num_puntos;
 static uint32_t s_ver_puntos;
@@ -337,7 +337,7 @@ static void procesar_datagrama(const char *datos, size_t largo, const struct soc
     case MSG_REARMAR:
         c.tipo = CMD_REARMAR;
         break;
-    case MSG_VEL: /* P6a: sin duracion; cada 'vel' vale 250 ms */
+    case MSG_VEL: /* sin duracion; cada 'vel' vale 250 ms */
         c.tipo = CMD_VEL;
         c.f[0] = m.vx;
         c.f[1] = m.vy;
@@ -381,7 +381,7 @@ static void procesar_datagrama(const char *datos, size_t largo, const struct soc
         taskENTER_CRITICAL(&s_mux);
         s_red.sin_soporte++;
         taskEXIT_CRITICAL(&s_mux);
-        enviar_ack(rem, m.con_seq, m.seq, false, "todavia no disponible en este firmware");
+        enviar_ack(rem, m.con_seq, m.seq, false, "no disponible en este firmware");
         return;
     }
     if (!supervisor_enviar(&c)) {

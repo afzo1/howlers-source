@@ -1,4 +1,4 @@
-// Striker v3 - rumbo por integración del giroscopio z (P4c, D34).
+// Striker v3 - rumbo por integración del giroscopio z.
 //
 // En Striker 1, el magnetómetro de la TM151 mide sobre todo el campo de los
 // imanes de los motores, que gira con el robot, y el rumbo que calcula la IMU

@@ -1,5 +1,5 @@
 /*
- * Striker v3 - T_autotune (P5b, D38). Ver autotune.h.
+ * Striker v3 - T_autotune. Ver autotune.h.
  */
 #include "autotune.h"
 

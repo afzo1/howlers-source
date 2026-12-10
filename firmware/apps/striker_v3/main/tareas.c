@@ -1,19 +1,19 @@
 /*
  * Striker v3 - tareas de FreeRTOS.
  *
- * Nucleos, prioridades y periodos de la Entrega 1 (seccion 3):
+ * Nucleos, prioridades y periodos:
  *   Core 1: T_ctrl 22 (1 ms, la despierta el gptimer), T_imu 21 (10 ms),
  *           T_nav 20 (10 ms, desfasada 6 ms), T_range 18 (50 ms).
  *   Core 0: T_supervisor 19 (20 ms y avisos), T_net 15 (datagramas),
  *           T_telemetry 12 (tramas de T_nav, cada 20 ms), T_autotune 10
  *           (eventos), T_storage 3 (eventos).
- * T_supervisor, T_net y T_telemetry ya hacen su trabajo (supervisor.c y
- * red.c); T_nav arma las tramas de telemetria; T_ctrl configura los ESC del
- * robot elegido en menuconfig, y en cada activacion late para el vigilante
- * del ULP, lee los encoders (encoders.h, P4b) y escribe a los ESC la orden de
- * prueba vigente o la parada (motores.h, P4a); T_imu lee las muestras crudas
- * que envia la TM151, integra el giroscopio y publica la muestra (imu.h, P4c).
- * Las demas solo se miden.
+ * T_ctrl configura los ESC del robot elegido en menuconfig y, en cada
+ * activacion, late para el vigilante del ULP, lee los encoders (encoders.h) y
+ * aplica la orden vigente con el PID de cada rueda, o la parada (motores.h).
+ * T_imu lee las muestras crudas de la TM151 e integra el giroscopio (imu.h).
+ * T_nav estima la pose, sigue las rutas y arma la telemetria (nav.h). Las
+ * tareas del Core 0 estan en supervisor.c, red.c, autotune.c y almacen.cpp.
+ * T_range no tiene trabajo: Striker 1 no tiene sensor de distancia.
  */
 #include <stdio.h>
 
@@ -43,7 +43,7 @@
 
 #define GPTIMER_HZ     10000000u /* 10 MHz: 0,1 us por cuenta */
 #define GPTIMER_ALARMA 10000u    /* 10 000 cuentas = 1 ms */
-/* Si el gptimer no avisa en 2 ms, algo anda mal (Entrega 1, 3.7.1). Con el
+/* Si el gptimer no avisa en 2 ms, algo anda mal. Con el
  * tick de 1 ms, una espera de 2 ticks puede vencer a los 1,0x ms y competir
  * con la alarma normal; 3 ticks garantizan entre 2 y 3 ms. */
 #define ESPERA_CTRL_TICKS 3
@@ -59,7 +59,7 @@ enum { T_CTRL, T_IMU, T_NAV, T_RANGE, T_SUPERVISOR, T_NET, T_TELEMETRY, T_AUTOTU
 #define PILA_NET   4096
 #define PILA_TEL   4096
 #define PILA_AUTO  6144 /* sockets de lwIP (connect, select, send, recv) */
-#define PILA_STO   4096 /* nvs_set_blob y nvs_commit (P5b) */
+#define PILA_STO   4096 /* nvs_set_blob y nvs_commit */
 
 #define TAREA(nom, nuc, prio, per, desf, pila_b)                                                         \
     {                                                                                                    \
@@ -171,11 +171,10 @@ static void IRAM_ATTR __attribute__((noinline)) lazo_ctrl(void)
             REG_WRITE(GPIO_OUT_W1TS_REG, mascara);
         }
 
-        /* Trabajo del lazo. P4b: latido para el vigilante del ULP y la ultima
-         * ronda de los encoders (angulos y velocidades). P4a y P5a: la orden
-         * de prueba de motores (potencia fija, o velocidad con el PID de la
-         * rueda) o la parada. Antes, la carga sintetica opcional del comando
-         * carga_ctrl. */
+        /* Trabajo del lazo: latido para el vigilante del ULP, la ultima ronda
+         * de los encoders (angulos y velocidades) y la orden vigente (potencia
+         * fija, o velocidad con el PID de cada rueda) o la parada. Antes, la
+         * carga sintetica opcional del comando carga_ctrl. */
         uint32_t carga = g_carga_ciclos;
         if (carga) {
             while ((esp_cpu_get_cycle_count() - c0) < carga) {
@@ -279,7 +278,7 @@ static void tarea_periodica(void *arg)
         int64_t liberacion = s_origen_us + (int64_t)ultimo * portTICK_PERIOD_MS * 1000;
         uint32_t c0 = esp_cpu_get_cycle_count();
         if (t == &s_tareas[T_NAV]) {
-            nav_ciclo(liberacion); /* P6b: estimador, teleop, rutas y telemetria */
+            nav_ciclo(liberacion); /* estimador, teleop, rutas y telemetria */
         } else if (t == &s_tareas[T_IMU]) {
             imu_ciclo(liberacion); /* lee lo que llego de la TM151, sin esperar */
         }
@@ -336,10 +335,10 @@ void tareas_crear(void)
             funcion = tarea_telemetria;
             break;
         case T_AUTOTUNE:
-            funcion = autotune_tarea; /* P5b */
+            funcion = autotune_tarea;
             break;
         case T_STORAGE:
-            funcion = almacen_tarea; /* P5b: ganancias en NVS */
+            funcion = almacen_tarea; /* ganancias en NVS */
             break;
         default:
             funcion = s_tareas[i].periodo_ms ? tarea_periodica : tarea_por_eventos;

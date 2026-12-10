@@ -64,7 +64,7 @@ extern medidor_t g_med_periodo;
 extern medidor_t g_med_duracion;
 extern medidor_t g_med_cap_periodo;
 extern medidor_t g_med_cap_ancho;
-/* Medidores de T_imu (P4c; los escribe T_imu en imu.cpp). */
+/* Medidores de T_imu (los escribe T_imu en imu.cpp). */
 extern medidor_t g_med_imu_inicio; /* de la liberacion de T_imu al inicio de su trabajo */
 extern medidor_t g_med_imu_dt;     /* entre dos muestras crudas de la TM151 (su reloj) */
 extern medidor_t g_med_imu_cpu;    /* CPU de cada ciclo de T_imu: leer, decodificar e integrar */
@@ -96,7 +96,7 @@ void med_cap_reiniciar_flancos(void);
 bool med_pin_configurar(int pin);
 int med_pin_actual(void);
 
-/* Comando medir_pulso (P4a): captura MCPWM en un pin que solo es entrada,
+/* Comando medir_pulso: captura MCPWM en un pin que solo es entrada,
  * para medir una senal externa traida con un cable puente (por ejemplo, la de
  * un ESC). Usa la captura del grupo 0, aparte del pin de medida. Los valores
  * van en ticks de la captura (80 por us). */

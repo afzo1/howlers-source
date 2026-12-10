@@ -1,5 +1,5 @@
 /*
- * Striker v3 - benchmark de matematicas (Entrega 2, paquete P2).
+ * Striker v3 - benchmark de matematicas.
  * Funciones comunes: medicion de ciclos, tabla de resultados y datos de prueba.
  */
 #pragma once

@@ -1,5 +1,5 @@
 /*
- * Striker v3 - encoders y vigilante del ULP para el codigo en C (P4b).
+ * Striker v3 - encoders y vigilante del ULP para el codigo en C.
  *
  * Envuelve los encoders del ULP (striker_hal/ulp_encoders.h) y el estimador
  * de angulo y velocidad (striker_domain/encoder_velocity.hpp) del robot
@@ -60,7 +60,7 @@ void encoders_cortar_latido(bool cortar); /* prueba_vigilancia */
 bool encoders_latido_cortado(void);
 
 /* Velocidad media de cada rueda durante una orden de prueba de motor, sin su
- * primer cuarto (como striker_hw_test), y tension minima y maxima de cada
+ * primer cuarto, que es el arranque, y tension minima y maxima de cada
  * encoder durante toda la orden. */
 typedef struct {
     uint32_t seq;          /* orden medida (0 = ninguna) */
@@ -83,7 +83,7 @@ typedef struct {
     float angulo_gr[ENC_N];
     float rad_s[ENC_N];
     float vueltas[ENC_N];  /* giro acumulado de la rueda desde el arranque */
-    int32_t vueltas_ent[ENC_N]; /* P6b: el mismo giro sin perder precision: */
+    int32_t vueltas_ent[ENC_N]; /* el mismo giro sin perder precision: */
     float vuelta_rad[ENC_N];    /* vueltas enteras mas el giro dentro de la vuelta */
     uint32_t rechazadas[ENC_N];
     uint32_t resincronizadas[ENC_N];

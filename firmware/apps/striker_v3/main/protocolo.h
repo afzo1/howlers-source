@@ -1,6 +1,5 @@
 /*
- * Striker v3 - protocolo UDP/JSON con la PC (plan de la Entrega 2, 6.1;
- * documento: docs/striker_v3/05_protocolo_udp.md).
+ * Striker v3 - protocolo UDP/JSON con la PC (descrito en docs/protocolo_udp.md).
  *
  * Un objeto JSON plano por datagrama, de 512 B como maximo. El robot escucha
  * en el puerto 12345 y envia la telemetria al puerto 12346 de la PC.
@@ -31,9 +30,9 @@ typedef enum {
     MSG_MODO,     /* {"t":"modo","m":"teleop","seq":5} */
     MSG_PARAR,    /* {"t":"parar"} */
     MSG_REARMAR,  /* {"t":"rearmar"} */
-    MSG_VEL,      /* {"t":"vel","vx":0.2,"vy":0,"w":0,"lim":50} (P6a) */
-    MSG_RUTA,     /* {"t":"ruta","tipo":"recta","L":1.5,"rumbo":0,"v":0.3,"lim":50} (P6a) */
-    MSG_AUTOTUNE, /* {"t":"autotune","ip":"192.168.1.10","puerto":8888} (P6a) */
+    MSG_VEL,      /* {"t":"vel","vx":0.2,"vy":0,"w":0,"lim":50} */
+    MSG_RUTA,     /* {"t":"ruta","tipo":"recta","L":1.5,"rumbo":0,"v":0.3,"lim":50} */
+    MSG_AUTOTUNE, /* {"t":"autotune","ip":"192.168.1.10","puerto":8888} */
 } tipo_msg_t;
 
 typedef enum {

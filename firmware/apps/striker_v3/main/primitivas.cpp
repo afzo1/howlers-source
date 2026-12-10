@@ -53,7 +53,7 @@ Cola<striker::WheelGains, 1> s_mb_gains;
 Cola<estado_nav_t, 1> s_mb_nav_status;
 Cola<striker::RouteSpec, 1> s_mb_ruta;
 Cola<cal_imu_t, 1> s_mb_imu_cal;
-Cola<orden_motor_t, 1> s_mb_motor_test;  // P4a y P5a: pruebas de motor (no estaba en la tabla 3.4)
+Cola<orden_motor_t, 1> s_mb_motor_test;  // pruebas de motor, escalones y ordenes de Teleop, Ruta y Autotune
 Cola<striker::RouteSpec, 1> s_q_route;
 Cola<comando_t, 8> s_q_cmd;
 Cola<pedido_nvs_t, 4> s_q_storage;
@@ -61,7 +61,7 @@ Cola<pedido_nvs_t, 4> s_q_storage;
 // Stream buffer de autotuning: 16 KB; despierta a T_autotune con 100 muestras.
 constexpr std::size_t kAutotuneBytes = 16 * 1024;
 constexpr std::size_t kAutotuneDisparo = 100 * sizeof(striker::AutotuneSample);
-static_assert(kAutotuneDisparo == 6400, "nivel de disparo de la tabla 3.4");
+static_assert(kAutotuneDisparo == 6400, "nivel de disparo: 100 muestras de 64 B");
 StaticStreamBuffer_t s_sb_autotune_control;
 std::uint8_t s_sb_autotune_datos[kAutotuneBytes + 1];
 
@@ -122,29 +122,29 @@ extern "C" bool primitivas_listas(void)
 
 extern "C" void primitivas_imprimir(void)
 {
-    std::printf("Primitivas de FreeRTOS (tabla 3.4 del informe, mas mb_motor_test de P4a).\n");
+    std::printf("Primitivas de FreeRTOS entre tareas.\n");
     std::printf("'en uso' = ya tiene escritor y lector.\n");
     std::printf("  %-15s %-9s %-26s %-12s %s\n", "nombre", "tipo", "de -> a", "ocupacion", "uso");
-    imprimirBuzon("mb_wheel_sp", mb_wheel_sp, "T_nav -> T_ctrl", "P6b: consignas de Teleop y Ruta");
-    imprimirBuzon("mb_wheel_state", mb_wheel_state, "T_ctrl -> T_nav", "escribe T_ctrl (P4b); T_nav lee en P6b");
-    imprimirBuzon("mb_imu", mb_imu, "T_imu -> T_nav", "escribe T_imu (P4c); T_nav lee en P6b");
+    imprimirBuzon("mb_wheel_sp", mb_wheel_sp, "T_nav -> T_ctrl", "en uso (consignas de Teleop y Ruta)");
+    imprimirBuzon("mb_wheel_state", mb_wheel_state, "T_ctrl -> T_nav", "en uso (encoders para el estimador)");
+    imprimirBuzon("mb_imu", mb_imu, "T_imu -> T_nav", "en uso (rumbo para el estimador)");
     imprimirBuzon("mb_range", mb_range, "T_range -> T_nav", "sin uso: Striker 1 no tiene sensor de distancia");
     imprimirBuzon("mb_ctrl_cmd", mb_ctrl_cmd, "T_supervisor -> T_nav", "en uso (modo y falla)");
-    imprimirBuzon("mb_gains", mb_gains, "T_supervisor -> T_ctrl", "en uso (ganancias del PID, P5a)");
-    imprimirBuzon("mb_nav_status", mb_nav_status, "T_nav -> T_supervisor", "P6b");
-    imprimirBuzon("mb_ruta", mb_ruta, "T_supervisor -> T_nav", "P6b: ruta pedida");
+    imprimirBuzon("mb_gains", mb_gains, "T_supervisor -> T_ctrl", "en uso (ganancias del PID)");
+    imprimirBuzon("mb_nav_status", mb_nav_status, "T_nav -> T_supervisor", "en uso (estado del estimador)");
+    imprimirBuzon("mb_ruta", mb_ruta, "T_supervisor -> T_nav", "en uso (ruta pedida)");
     imprimirBuzon("mb_imu_cal", mb_imu_cal, "T_imu -> T_supervisor", "solo Striker 2 (BNO055)");
-    imprimirBuzon("mb_motor_test", mb_motor_test, "T_supervisor -> T_ctrl", "en uso (prueba de motores, P4a)");
-    imprimirCola("q_route", q_route, decltype(s_q_route)::kLargo, "T_supervisor -> T_nav", "llega con P6c");
+    imprimirBuzon("mb_motor_test", mb_motor_test, "T_supervisor -> T_ctrl", "en uso (prueba de motores)");
+    imprimirCola("q_route", q_route, decltype(s_q_route)::kLargo, "T_supervisor -> T_nav", "sin uso: las rutas van por mb_ruta");
     imprimirCola("q_cmd", q_cmd, decltype(s_q_cmd)::kLargo, "T_net, consola -> T_sup", "en uso (latidos y ordenes)");
     imprimirCola("q_storage", q_storage, decltype(s_q_storage)::kLargo, "T_supervisor -> T_storage",
-                 "llega con P5b");
+                 "en uso (pedidos de guardar en NVS)");
 
     char ocupacion[24];
     std::snprintf(ocupacion, sizeof(ocupacion), "%u B de %u",
                   sb_autotune ? (unsigned)xStreamBufferBytesAvailable(sb_autotune) : 0u, (unsigned)kAutotuneBytes);
     std::printf("  %-15s %-9s %-26s %-12s %s\n", "sb_autotune", "stream", "T_ctrl -> T_autotune", ocupacion,
-                "llega con P5b");
+                "en uso (muestras del autotuning)");
     // Un message buffer es un stream buffer: lo ocupado incluye el largo de cada trama.
     std::snprintf(ocupacion, sizeof(ocupacion), "%u B de %u",
                   mbuf_telemetry ? (unsigned)xStreamBufferBytesAvailable(mbuf_telemetry) : 0u,

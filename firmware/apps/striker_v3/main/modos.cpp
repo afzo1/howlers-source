@@ -1,7 +1,7 @@
 // Striker v3 - máquina de modos: puente entre el C de la app y modes.hpp.
 //
-// La decisión de cada transición la toma striker::next(), la misma función
-// constexpr que la Entrega 1 verificó con static_assert
+// La decisión de cada transición la toma striker::next(), una función
+// constexpr verificada con static_assert
 // (firmware/components/striker_core/test/verificar_contrato.cpp). Aquí solo
 // se traducen los tipos y se explica por qué una orden no cambió el modo.
 #include <cstring>

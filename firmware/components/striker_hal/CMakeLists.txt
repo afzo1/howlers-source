@@ -1,9 +1,6 @@
-# striker_hal: capa de acceso al hardware de Striker v3 (I2C, UART, MCPWM, GPIO,
-# ADC/ULP y NVS). Es duena de cada bus y de su mutex.
-# Ver docs/striker_v3/02_arquitectura_capas.md. Trae el canal MCPWM de los ESC
-# (P4a), los encoders leidos por el ULP-RISC-V con su vigilante (P4b) y el
-# puerto UART de la IMU TM151 (P4c); los demas perifericos llegan con sus
-# paquetes.
+# striker_hal: capa de acceso al hardware de Striker v3. Trae el canal MCPWM de
+# los ESC, los encoders leidos por el ULP-RISC-V con su vigilante y el puerto
+# UART de la IMU TM151.
 idf_component_register(
     SRCS "src/esc_pwm.cpp" "src/ulp_encoders.c" "src/uart_port.cpp"
     INCLUDE_DIRS "include"

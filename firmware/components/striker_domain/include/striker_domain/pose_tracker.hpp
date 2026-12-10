@@ -1,10 +1,10 @@
-// Seguidor de ruta (P6b, plan 6.5): la velocidad de la referencia más una
+// Seguidor de ruta: la velocidad de la referencia más una
 // corrección proporcional al error de pose, pasada al marco del cuerpo.
 //
 //   v_campo = v_ref + k_pos·(p_ref − p)      (corrección recortada a max_corr_m_s)
 //   ω       = ω_ref + k_theta·eθ + ki_theta·∫eθ dt   (corrección recortada a max_corr_rad_s)
 //
-// La parte integral del rumbo (P6b, guía 12) quita el error que deja una rueda
+// La parte integral del rumbo quita el error que deja una rueda
 // que empuja menos que las otras (patina o llega a su límite): con solo la
 // parte proporcional, un giro parásito de 0,5 rad/s deja 0,5/k_theta rad de
 // error. En la simulación de la prueba, con B empujando un 20 % menos, el error de
@@ -54,7 +54,7 @@ private:
     bool hay_prev_{false};
 };
 
-/// (E2, P7) Prealimentación del giro por patinaje (SlipYawModel, guía 13): si el
+/// Prealimentación del giro por patinaje (SlipYawModel): si el
 /// robot gira solo yaw_per_m_x·vx + yaw_per_m_y·vy rad/s al trasladarse, la
 /// orden lleva ese giro restado y el giro real queda en el pedido. Lo que el
 /// modelo no explica lo corrige la parte integral del rumbo de PoseTracker.

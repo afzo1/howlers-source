@@ -1,4 +1,4 @@
-// Verificación del contrato de Striker v3 (Entrega 1).
+// Verificación del contrato de Striker v3.
 //
 // No es firmware: es una unidad de compilación que demuestra que
 //  1. todas las interfaces se pueden implementar y usar sin memoria dinámica,
@@ -6,7 +6,7 @@
 //  2. los datos que viajan por colas de FreeRTOS o se guardan en NVS son
 //     trivialmente copiables;
 //  3. la máquina de estados cumple las transiciones de seguridad del diseño.
-// Lo compila docs/striker_v3/herramientas/verificar_interfaces.sh con el g++
+// Lo compila test/verificar_contrato.sh con el g++
 // del PC y con el compilador del ESP32-S3, y revisa que el objeto no llame a
 // malloc, a operator new ni al soporte de excepciones.
 

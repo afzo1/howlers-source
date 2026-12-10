@@ -6,9 +6,7 @@
 
 namespace striker {
 
-/// Sensor inercial. Implementaciones previstas:
-///  - Bno055Imu (Striker 2, I2C), sobre components/sensors/bno055.
-///  - Tm151Imu  (Striker 1, UART), sobre components/sensors/tm151 (EasyProfile).
+/// Sensor inercial. En Striker 1: Tm151Imu (componente tm151, por UART).
 /// La tarea de navegación solo conoce esta interfaz: cambiar de IMU no la modifica.
 class ISensorIMU : public Interface {
 public:

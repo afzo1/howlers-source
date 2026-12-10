@@ -1,9 +1,8 @@
 // striker_hal: canal del MCPWM para un ESC.
 //
-// Misma secuencia que el driver probado en el robot con striker_hw_test
-// (firmware/apps/striker_hw_test/main/esc.c, init_channel): un temporizador y
-// un operador por motor, dos comparadores actualizados en TEZ y dos
-// generadores (alto al empezar el periodo, bajo al llegar al comparador).
+// Misma secuencia que el driver con que se probaron los motores del robot:
+// un temporizador y un operador por motor, dos comparadores actualizados en TEZ
+// y dos generadores (alto al empezar el periodo, bajo al llegar al comparador).
 #include "striker_hal/esc_pwm.hpp"
 
 #include "driver/gpio.h"
@@ -145,7 +144,7 @@ Status IRAM_ATTR EscPwmChannel::setPulses(std::uint16_t throttle_us, std::uint16
     if (throttle_us >= period_us_ || direction_us >= period_us_) {
         return Status::InvalidArgument;
     }
-    // Primero el sentido y después el acelerador, como striker_hw_test. Los dos
+    // Primero el sentido y después el acelerador. Los dos
     // se cargan juntos en el siguiente TEZ.
     const bool ok_sentido = mcpwm_comparator_set_compare_value(cmp_direction_, direction_us) == ESP_OK;
     const bool ok_acelerador = mcpwm_comparator_set_compare_value(cmp_throttle_, throttle_us) == ESP_OK;

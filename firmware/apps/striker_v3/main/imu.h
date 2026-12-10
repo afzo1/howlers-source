@@ -1,10 +1,10 @@
 /*
- * Striker v3 - IMU TM151 para el codigo en C (P4c).
+ * Striker v3 - IMU TM151 para el codigo en C.
  *
- * Envuelve Tm151Imu (components/sensors/tm151) con la UART del robot elegido
+ * Envuelve Tm151Imu (componente tm151) con la UART del robot elegido
  * en menuconfig. Sin robot no se toca la UART.
  * La TM151 de Striker 1 envia sola ~90 muestras crudas por segundo; T_imu las
- * lee sin esperar y el rumbo sale de integrar su giroscopio z (D34): su
+ * lee sin esperar y el rumbo sale de integrar su giroscopio z: su
  * magnetometro mide el campo de los motores y el rumbo de la IMU no sirve.
  * Quien llama que:
  *   app_main:     imu_iniciar(), antes de crear las tareas (Core 0: la
@@ -28,7 +28,7 @@
 extern "C" {
 #endif
 
-#define IMU_PERIODO_MS 10       /* periodo de T_imu (Entrega 1) */
+#define IMU_PERIODO_MS 10       /* periodo de T_imu */
 #define IMU_EDAD_MAX_MS 50      /* guarda: muestra de hace 50 ms o menos (~4 muestras) */
 #define IMU_NUNCA UINT32_MAX    /* imu_edad_ms() si nunca llego una muestra */
 

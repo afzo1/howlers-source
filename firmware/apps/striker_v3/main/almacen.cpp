@@ -1,4 +1,4 @@
-// Striker v3 - parámetros en la flash (NVS), P5b segunda parte. Ver almacen.h.
+// Striker v3 - parámetros en la flash (NVS). Ver almacen.h.
 //
 // NvsParamStore implementa striker::IParamStore (striker_core/storage.hpp)
 // sobre la partición "nvs_striker": un blob por clave (ParamKey) en el espacio

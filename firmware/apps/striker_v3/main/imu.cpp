@@ -1,4 +1,4 @@
-// Striker v3 - IMU TM151 para el código en C (P4c). Ver imu.h.
+// Striker v3 - IMU TM151 para el código en C. Ver imu.h.
 //
 // Raíz de composición de la IMU: arma Tm151Imu con los pines del robot
 // elegido (robot.cpp), la abre desde app_main y la usa desde T_imu.
@@ -18,7 +18,7 @@
 namespace {
 
 constexpr int kPuerto = 1;                  // UART1 (la UART0 es la consola)
-constexpr std::uint32_t kBaudios = 115200;  // la TM151 de Striker 1 (striker_hw_test)
+constexpr std::uint32_t kBaudios = 115200;  // la TM151 de Striker 1
 constexpr std::uint32_t kSinDatosMs = 100;  // para anotar el error "sin datos"
 constexpr float kGradosPorRad = 57.2957795f;
 

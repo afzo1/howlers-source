@@ -1,5 +1,5 @@
 /*
- * Striker v3 - ordenes de prueba de motor del modo Calibracion (P4a y P5a).
+ * Striker v3 - ordenes de prueba de motor del modo Calibracion.
  * Ver prueba_motor.h. Todo en IRAM: lo llama el lazo de T_ctrl.
  */
 #include "prueba_motor.h"
@@ -65,7 +65,7 @@ bool IRAM_ATTR prueba_motor_paso(prueba_motor_t *p, const orden_motor_t *nueva, 
     /* Solo cuenta una orden mas nueva que la ultima vista (T_supervisor
      * numera en orden creciente): una seq vieja nunca vuelve a aplicarse. */
     if (nueva != NULL && (int32_t)(nueva->seq - p->seq_vista) > 0 && nueva->prolongar) {
-        /* Teleop por la red (P6a): no es una orden nueva. Solo corre el fin de
+        /* Teleop por la red: no es una orden nueva. Solo corre el fin de
          * la ORDEN_NAV activa, sin reiniciar sus PID; sin una activa (ya
          * termino o se corto) se descarta: nunca vuelve a mover nada. */
         p->seq_vista = nueva->seq;

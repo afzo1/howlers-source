@@ -1,9 +1,9 @@
 /*
- * Striker v3 - motores para el codigo en C (P4a y P5a).
+ * Striker v3 - motores para el codigo en C.
  *
  * Envuelve el objeto EscMotors (striker::IMotors, componente bldc_pwm) del
  * robot elegido en menuconfig, la logica de las ordenes de prueba
- * (prueba_motor.h) y, desde P5a, el PID de cada rueda (striker::PidExt) con
+ * (prueba_motor.h) y el PID de cada rueda (striker::PidExt) con
  * su medida y el registro del escalon. Quien llama que:
  *   T_ctrl:       motores_iniciar() antes del gptimer; motores_ciclo() en cada
  *                 activacion, despues de encoders_ciclo(); motores_parar() si
@@ -49,7 +49,7 @@ void motores_ciclo(uint32_t ahora_ms);
 /* T_ctrl (IRAM): parada y fin de la orden activa (activaciones perdidas). */
 void motores_parar(void);
 /* T_ctrl (IRAM): orden de prueba activa (0 = ninguna) y cuanto le falta,
- * segun el ultimo motores_ciclo(). La usan los encoders para medirla (P4b). */
+ * segun el ultimo motores_ciclo(). La usan los encoders para medirla. */
 uint32_t motores_orden_ctrl(uint32_t *restante_ms);
 
 /* Limites de las ordenes de prueba (menuconfig). */
@@ -97,14 +97,14 @@ void motores_estado(motores_estado_t *e);
 /* Texto corto del motivo: "tiempo cumplido", "salida del modo armado", ... */
 const char *motores_texto_fin(uint8_t motivo);
 
-/* P6b: medida (rad/s) y salida (%) del PID de cada rueda en la ultima orden de
+/* Medida (rad/s) y salida (%) del PID de cada rueda en la ultima orden de
  * Teleop o Ruta, para el registro de la ruta. */
 void motores_nav_ruedas(float medida[3], float salida[3]);
-/* P6b: la ultima rueda cortada por atasco en Teleop, Ruta o Autotune (0 = R,
+/* La ultima rueda cortada por atasco en Teleop, Ruta o Autotune (0 = R,
  * 1 = L, 2 = B; -1 = ninguna) y su consigna, medida y salida en ese momento. */
 int motores_ultimo_atasco(float *consigna, float *medida, float *salida);
 
-/* P7 (7.5, consigna vencida): lo que vio T_ctrl la ultima vez que una consigna
+/* Consigna vencida: lo que vio T_ctrl la ultima vez que una consigna
  * de T_nav se le vencio (horas de esp_timer en us). seq sube con cada evento. */
 typedef struct {
     uint32_t seq;
@@ -115,11 +115,11 @@ typedef struct {
 void motores_consigna_vencida(motores_vencida_t *v);
 
 /* ---------------------------------------------------------------------- */
-/* PID de rueda (P5a)                                                      */
+/* PID de rueda                                                      */
 /* ---------------------------------------------------------------------- */
 
 /* ---------------------------------------------------------------------- */
-/* Autotuning (P5b)                                                        */
+/* Autotuning                                                        */
 /* ---------------------------------------------------------------------- */
 
 /* Limite de potencia de la trayectoria de excitacion (menuconfig). */
@@ -141,7 +141,7 @@ void motores_ganancias_banco(int i, float *kp, float *ki, float *kd);
 /* Ganancias con que arranca el PID (robot.cpp: las del banco ajustadas en el
  * robot), rueda 0..2. */
 void motores_ganancias_iniciales(int i, float *kp, float *ki, float *kd);
-/* Rango que acepta T_supervisor (y el autotuning en P5b): finitas, Kp de 0 a
+/* Rango que acepta T_supervisor (y el autotuning): finitas, Kp de 0 a
  * 20 y Ki y Kd de 0 a 0,5. */
 bool motores_ganancias_validas(float kp, float ki, float kd);
 /* T_supervisor: pone las ganancias de las tres ruedas en mb_gains. T_ctrl las

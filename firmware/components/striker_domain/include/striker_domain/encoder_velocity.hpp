@@ -1,4 +1,4 @@
-// Striker v3 - ángulo y velocidad de cada rueda a partir de los AS5600 (P4b).
+// Striker v3 - ángulo y velocidad de cada rueda a partir de los AS5600.
 //
 // Entrada, una vez por activación de T_ctrl (1 kHz): la tensión de cada encoder
 // en mV (la última ronda del ULP) y el tiempo desde la muestra anterior, que
@@ -6,12 +6,11 @@
 //
 // Velocidad = diferencia de ángulo entre dos muestras ÷ tiempo entre ellas, con
 // el filtro de primer orden del banco de autotuning: v = 0,99·v + 0,01·medida a
-// 1 kHz (components/control/sensor_fusion/autotuning/sensor_fusion.c, que es el
-// que enlaza bench_pid_autotuning). Así las ganancias del banco y los modelos
+// 1 kHz. Así las ganancias del banco y los modelos
 // entrenados con él siguen sirviendo: esa velocidad es la que el banco le da al
 // PID (antes de su segundo filtro, que va en T_ctrl) y la que envía al servidor
-// de autotuning. Hasta P4b se usaba β = 0,9, el de Striker 1 (v1_striker1), que
-// en el robot dejó de 0,30 a 0,74 rad/s RMS en reposo (D35). Dos diferencias
+// de autotuning. Con β = 0,9, el del firmware original de Striker 1, el ruido en
+// reposo era de 0,30 a 0,74 rad/s RMS. Dos diferencias
 // con el banco, ambas para robustez: el paso de 359° a 0° se desenvuelve en vez
 // de descartarse, y un salto imposible (una lectura mala del ADC) se ignora y
 // su tiempo se suma a la muestra siguiente. Con β = 0,99 la constante de tiempo
@@ -51,7 +50,7 @@ public:
         float angle_rad{};      ///< ángulo del eje del encoder, [0, 2π), sin signo ni reducción
         float velocity_rad_s{}; ///< velocidad filtrada de la rueda, con signo
         float position_rad{};   ///< giro acumulado de la rueda desde el arranque, con signo
-        /// La misma posición sin perder precisión (P6b): vueltas enteras más el giro
+        /// La misma posición sin perder precisión: vueltas enteras más el giro
         /// dentro de la vuelta, en [0, 2π). En float, sumar giros de 0,01 rad a un
         /// position_rad de miles de rad redondea cada suma; turn_rad nunca crece.
         std::int32_t turns{};
