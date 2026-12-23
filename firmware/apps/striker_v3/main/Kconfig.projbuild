@@ -1,0 +1,100 @@
+menu "Striker v3: red WiFi"
+
+    config STRIKER_WIFI_SSID
+        string "Nombre de la red WiFi (SSID)"
+        default ""
+        help
+            Red de 2,4 GHz para las pruebas: un router o el hotspot de un celular.
+            Vacio = sin WiFi. Se guarda en el archivo sdkconfig de esta app, que
+            git ignora: no lo suba al repositorio ni lo comparta.
+
+    config STRIKER_WIFI_CLAVE
+        string "Clave de la red WiFi"
+        default ""
+        help
+            De 8 a 64 caracteres (WPA2), o vacia si la red es abierta. Tampoco se
+            sube al repositorio, y el firmware nunca la imprime.
+
+    config STRIKER_PC_IP
+        string "IP de la PC (vacio = cualquier PC)"
+        default ""
+        help
+            Si se llena (por ejemplo 192.168.43.10), la placa solo acepta
+            datagramas de esa IP y le envia la telemetria aunque todavia no haya
+            recibido nada. Vacio: acepta los de cualquier equipo de la red y envia
+            la telemetria al ultimo que le mando un datagrama valido.
+
+    config STRIKER_PUERTO_COMANDOS
+        int "Puerto UDP de ordenes y latidos (en la placa)"
+        default 12345
+        range 1024 65535
+
+    config STRIKER_PUERTO_TELEMETRIA
+        int "Puerto UDP de telemetria (en la PC)"
+        default 12346
+        range 1024 65535
+
+endmenu
+
+menu "Striker v3: robot y motores"
+
+    choice STRIKER_ROBOT
+        prompt "Robot"
+        default STRIKER_ROBOT_NINGUNO
+        help
+            Robot en el que va a correr el firmware. Con "ninguno" no se
+            configura ningun pin de motor (la opcion segura para la segunda
+            placa o si no sabe que robot es). Con un robot, al arrancar los
+            ESC reciben solo pulsos de parada; los motores solo se mueven con
+            una orden explicita (consola o estacion web), siempre con limite
+            de potencia y de tiempo.
+
+        config STRIKER_ROBOT_NINGUNO
+            bool "Ninguno: no configura ningun pin de motor"
+
+        config STRIKER_ROBOT_S1
+            bool "Striker 1 (motores en GPIO 20/21, 47/48 y 38/39)"
+
+    endchoice
+
+    config STRIKER_MOTOR_MAX_PCT
+        int "Potencia maxima de una orden de prueba (%)"
+        default 30
+        range 5 30
+        help
+            Limite de potencia del comando "motor" y de toda orden a los ESC
+            (RobotConfig::limits.max_duty_pct). 30 % es el limite de las
+            pruebas con el robot en el soporte. Al 30 % los motores no llegan
+            a la velocidad que pide el autotuning, que tiene su propio limite
+            (STRIKER_AUTOTUNE_MAX_PCT).
+
+    config STRIKER_MOTOR_MAX_MS
+        int "Duracion maxima de una orden de prueba (ms)"
+        default 5000
+        range 100 5000
+        help
+            Cada orden del comando "motor" termina sola a lo sumo en este
+            tiempo y los ESC vuelven a parada.
+
+    config STRIKER_AUTOTUNE_MAX_PCT
+        int "Limite de potencia en Autotune (%)"
+        default 30
+        range 10 80
+        help
+            Techo de la potencia de cada rueda durante la trayectoria de
+            excitacion del autotuning, en los dos sentidos. Cada sesion
+            pide su limite con "autotune ... [escala] [limite]" (30 % si no lo
+            pide), y nunca pasa de este valor. Con 30 % las ruedas no llegan a
+            las consignas de la trayectoria completa (17 a 20 rad/s); en el
+            piso se uso 75 %. Las pruebas de motor y los escalones siguen
+            limitados por STRIKER_MOTOR_MAX_PCT.
+
+    config STRIKER_AUTOTUNE_PUERTO
+        int "Puerto del servidor de autotuning"
+        default 8888
+        range 1 65535
+        help
+            Puerto TCP del servidor de autotuning en la PC: python_server.py,
+            o data_logger_server.py con 'autotune datos'.
+
+endmenu
